@@ -1,0 +1,5 @@
+# scratch output of build.sh and the tools (IMAGE-LIB-1)
+build/
+work/
+*.verified.json
+__pycache__/

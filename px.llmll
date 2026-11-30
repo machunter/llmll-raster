@@ -1,0 +1,19 @@
+;; IMAGE-LIB-1, level L0: point kernels on one 8-bit sample.
+;; Contracts: CONTRACTS.md (normative). No def calls a def in this module.
+(module px
+  (export invert-v threshold-v gray-v clamp-v)
+  (def invert-v [v: int] -> int
+    (pre (and (>= v 0) (<= v 255)))
+    (post (= result (- 255 v)))
+    (- 255 v))
+  (def threshold-v [v: int t: int] -> int
+    (pre (and (>= v 0) (and (<= v 255) (and (>= t 0) (<= t 255)))))
+    (post (or (and (>= v t) (= result 255)) (and (< v t) (= result 0))))
+    (if (>= v t) 255 0))
+  (def gray-v [r: int g: int b: int] -> int
+    (pre (and (>= r 0) (and (<= r 255) (and (>= g 0) (and (<= g 255) (and (>= b 0) (<= b 255)))))))
+    (post (= result (/ (+ r (+ g b)) 3)))
+    (/ (+ r (+ g b)) 3))
+  (def clamp-v [v: int] -> int
+    (post (and (= result (max 0 (min v 255))) (and (>= result 0) (<= result 255))))
+    (if (< v 0) 0 (if (> v 255) 255 v))))

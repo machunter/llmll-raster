@@ -1,0 +1,37 @@
+;; IMAGE-LIB-1, level L0: index arithmetic over a raster of w x h pixels
+;; with c channels, row stride (* w c). Each post is an equation plus a range.
+;; Contracts: CONTRACTS.md (normative). No def calls a def in this module.
+(module geom
+  (export offset row-of col-of chan-of hflip-x vflip-y clamp-idx scale-src)
+  (def offset [w: int h: int c: int y: int x: int k: int] -> int
+    (pre (and (>= w 1) (and (>= h 1) (and (>= c 1) (and (>= y 0) (and (< y h) (and (>= x 0) (and (< x w) (and (>= k 0) (< k c))))))))))
+    (post (and (= result (+ (* (+ (* y w) x) c) k)) (and (>= result 0) (< result (* (* w h) c)))))
+    (+ (* (+ (* y w) x) c) k))
+  (def row-of [w: int c: int h: int i: int] -> int
+    (pre (and (>= w 1) (and (>= c 1) (and (>= h 1) (and (>= i 0) (< i (* (* w h) c)))))))
+    (post (and (= result (/ i (* w c))) (and (>= result 0) (< result h))))
+    (/ i (* w c)))
+  (def col-of [w: int c: int h: int i: int] -> int
+    (pre (and (>= w 1) (and (>= c 1) (and (>= h 1) (and (>= i 0) (< i (* (* w h) c)))))))
+    (post (and (= result (/ (mod i (* w c)) c)) (and (>= result 0) (< result w))))
+    (/ (mod i (* w c)) c))
+  (def chan-of [c: int i: int] -> int
+    (pre (and (>= c 1) (>= i 0)))
+    (post (and (= result (mod i c)) (and (>= result 0) (< result c))))
+    (mod i c))
+  (def hflip-x [w: int x: int] -> int
+    (pre (and (>= w 1) (and (>= x 0) (< x w))))
+    (post (and (= result (- (- w 1) x)) (and (>= result 0) (< result w))))
+    (- (- w 1) x))
+  (def vflip-y [h: int y: int] -> int
+    (pre (and (>= h 1) (and (>= y 0) (< y h))))
+    (post (and (= result (- (- h 1) y)) (and (>= result 0) (< result h))))
+    (- (- h 1) y))
+  (def clamp-idx [n: int j: int] -> int
+    (pre (>= n 1))
+    (post (and (= result (max 0 (min j (- n 1)))) (and (>= result 0) (< result n))))
+    (if (< j 0) 0 (if (> j (- n 1)) (- n 1) j)))
+  (def scale-src [sw: int dw: int x: int] -> int
+    (pre (and (>= sw 1) (and (>= dw 1) (and (>= x 0) (< x dw)))))
+    (post (and (= result (/ (* x sw) dw)) (and (>= result 0) (< result sw))))
+    (/ (* x sw) dw)))
