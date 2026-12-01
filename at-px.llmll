@@ -1,0 +1,22 @@
+;; IMAGE-LIB-1, level L1: point generators: invert, threshold and gray read the sample at i (gray: the three at 3i) and apply a px kernel.
+;; Each post restates its source index from i, with stride (* w c):
+;; y = (/ i (* w c)), x = (/ (mod i (* w c)) c), k = (mod i c).
+;; Contracts: CONTRACTS.md (normative). No def calls a def in this module;
+;; each body calls geom or px and reads with bytes-get. The at generators
+;; are split over five modules so each verifies within the default solver
+;; limits (plan amendment 2026-11-30).
+(module at-px
+  (import px)
+  (export invert-at threshold-at gray-at)
+  (def invert-at [buf: bytes w: int h: int c: int i: int] -> int
+    (pre (and (and (>= w 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* (* w h) c) 268435456) (= (bytes-length buf) (* (* w h) c)))))) (and (>= i 0) (< i (bytes-length buf)))))
+    (post (= result (- 255 (bytes-get buf i))))
+    (px.invert-v (bytes-get buf i)))
+  (def threshold-at [buf: bytes w: int h: int c: int t: int i: int] -> int
+    (pre (and (and (>= w 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* (* w h) c) 268435456) (= (bytes-length buf) (* (* w h) c)))))) (and (and (>= t 0) (<= t 255)) (and (>= i 0) (< i (bytes-length buf))))))
+    (post (or (and (>= (bytes-get buf i) t) (= result 255)) (and (< (bytes-get buf i) t) (= result 0))))
+    (px.threshold-v (bytes-get buf i) t))
+  (def gray-at [buf: bytes w: int h: int c: int i: int] -> int
+    (pre (and (and (>= w 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* (* w h) c) 268435456) (= (bytes-length buf) (* (* w h) c)))))) (and (= c 3) (and (>= i 0) (< i (* w h))))))
+    (post (= result (/ (+ (bytes-get buf (* 3 i)) (+ (bytes-get buf (+ (* 3 i) 1)) (bytes-get buf (+ (* 3 i) 2)))) 3)))
+    (px.gray-v (bytes-get buf (* 3 i)) (bytes-get buf (+ (* 3 i) 1)) (bytes-get buf (+ (* 3 i) 2)))))

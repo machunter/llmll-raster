@@ -1,0 +1,14 @@
+;; IMAGE-LIB-1, level L1: the crop generator: i indexes a cw x ch window at (x0, y0).
+;; Each post restates its source index from i, with stride (* w c):
+;; y = (/ i (* w c)), x = (/ (mod i (* w c)) c), k = (mod i c).
+;; Contracts: CONTRACTS.md (normative). No def calls a def in this module;
+;; each body calls geom or px and reads with bytes-get. The at generators
+;; are split over five modules so each verifies within the default solver
+;; limits (plan amendment 2026-11-30).
+(module at-crop
+  (import geom)
+  (export crop-at)
+  (def crop-at [buf: bytes w: int h: int c: int x0: int y0: int cw: int ch: int i: int] -> int
+    (pre (and (and (>= w 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* (* w h) c) 268435456) (= (bytes-length buf) (* (* w h) c)))))) (and (>= x0 0) (and (>= y0 0) (and (>= cw 1) (and (>= ch 1) (and (<= (+ x0 cw) w) (and (<= (+ y0 ch) h) (and (>= i 0) (< i (* (* cw ch) c)))))))))))
+    (post (= result (bytes-get buf (+ (* (+ (* (+ y0 (/ i (* cw c))) w) (+ x0 (/ (mod i (* cw c)) c))) c) (mod i c)))))
+    (let [(y (geom.row-of cw c ch i)) (x (geom.col-of cw c ch i)) (k (geom.chan-of c i)) (j (geom.offset w h c (+ y0 y) (+ x0 x) k))] (bytes-get buf j))))

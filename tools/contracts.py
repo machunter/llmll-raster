@@ -3,108 +3,244 @@
     python3 -I tools/contracts.py [--dir DIR] [--contracts FILE] [MODULE ...]
 
 Every module with a `## <module>` section in the contracts file is checked,
-or only the MODULEs named. For each module, the `def`s of `DIR/<module>.llmll`
-and the `###` entries of its section must be the same set, and each `pre` and
-`post` must be equal after whitespace normalisation (`none` = no clause).
-A parameter whose type holds an inline `where`, or names a `where`-refined
-type (declared in the module or in any module it imports from DIR,
-transitively, and through any chain of aliases), is a mismatch too: the
-refinement is a pre the contracts file does not show. A clause given twice, or a def defined twice,
-is a read error (the compiler conjoins every clause).
+or only the MODULEs named. Each module is read through the compiler's own
+parse: `llmll build DIR/<module>.llmll --emit -o TMP` writes its JSON-AST, and
+every check below reads that JSON-AST, not the source text.
+
+For each module, the `def`s and `def-shell`s of the JSON-AST and the `###`
+entries of its section must be the same set, and each `pre` and `post` must
+equal the contract clause after whitespace normalisation (`none` = no clause).
+Every parameter type and the return type of a listed function must be a
+builtin (`int`, `bool`, `bytes`, `bytes[n]`) or a type of the same module
+whose declaration is written verbatim in the section, as a line
+``- type: `(type Name ...)` `` before the first entry. No alias and no import
+is followed: any other type (a `where` type, a named type the section does not
+define, an imported type) is a mismatch, since its refinement would be a pre
+the contracts file does not show.
+
+A clause given twice, a def defined twice, a statement kind other than
+`import`, `export`, `type-decl`, `def` and `def-shell`, or a source with other
+than one `(module ...)` form is a read error (the compiler conjoins every
+clause and merges every module form). So is an expression or type the
+renderer does not know: the check fails closed.
 
 Exit 0 when everything matches. Exit 1 with one line per mismatch, naming
-`<module>.<function>` and the clause. Exit 2 on a usage or read error.
+`<module>.<function>` and the clause. Exit 2 on a usage or read error. The
+llmll binary comes from LLMLL_BIN, else LLMLL, else the stack build in
+../../compiler.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import re
+import shlex
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sexp  # noqa: E402
 
 HERE = Path(__file__).resolve().parent.parent
-_CLAUSE = re.compile(r"^- (pre|post): (?:`(.*)`|(none))\s*$")
+REPO = HERE.parent.parent
+_CLAUSE = re.compile(r"^- (pre|post|type): (?:`(.*)`|(none))\s*$")
+TIMEOUT_S = 120
+FN_KINDS = ("def", "def-shell")
+OTHER_KINDS = ("import", "export", "type-decl")
 
 
-def read_contracts(path: Path) -> dict[str, dict[str, dict[str, str | None]]]:
-    """{module: {function: {'pre': text|None, 'post': text|None}}}."""
-    out: dict[str, dict[str, dict]] = {}
+def llmll_cmd() -> list[str]:
+    for var in ("LLMLL_BIN", "LLMLL"):
+        if os.environ.get(var):
+            return shlex.split(os.environ[var])
+    root = subprocess.run(["stack", "path", "--local-install-root"], cwd=REPO / "compiler",
+                          capture_output=True, text=True, check=True).stdout.strip()
+    return [str(Path(root) / "bin" / "llmll")]
+
+
+def read_contracts(path: Path) -> dict[str, dict]:
+    """{module: {'fns': {function: {'pre': text|None, 'post': text|None}},
+    'types': {name: text}}}."""
+    out: dict[str, dict] = {}
     mod = fn = None
     for n, line in enumerate(path.read_text().splitlines(), 1):
         if line.startswith("## "):
             mod, fn = line[3:].strip(), None
-            out.setdefault(mod, {})
+            out.setdefault(mod, {"fns": {}, "types": {}})
         elif line.startswith("### "):
             if mod is None:
                 raise ValueError(f"{path}:{n}: function entry outside a module section")
             fn = line[4:].strip()
-            if fn in out[mod]:
+            if fn in out[mod]["fns"]:
                 raise ValueError(f"{path}:{n}: {mod}.{fn} listed twice")
-            out[mod][fn] = {}
+            out[mod]["fns"][fn] = {}
+        elif line.startswith("- type:"):
+            m = _CLAUSE.match(line)
+            if mod is None or fn is not None or m is None or m.group(2) is None:
+                raise ValueError(f"{path}:{n}: a type line must hold one `(type ...)` before the first entry")
+            form = sexp.parse(m.group(2))
+            if len(form) != 1 or not isinstance(form[0], sexp.Lst) or len(form[0]) < 3 \
+                    or form[0][0] != "type" or not isinstance(form[0][1], str):
+                raise ValueError(f"{path}:{n}: cannot read type line")
+            name = form[0][1]
+            if name in out[mod]["types"]:
+                raise ValueError(f"{path}:{n}: {mod}: type {name} given twice")
+            out[mod]["types"][name] = sexp.show(form[0])
         elif line.startswith("- pre:") or line.startswith("- post:"):
             m = _CLAUSE.match(line)
             if fn is None or m is None:
                 raise ValueError(f"{path}:{n}: cannot read clause line")
             kind = m.group(1)
-            if kind in out[mod][fn]:
+            if kind in out[mod]["fns"][fn]:
                 raise ValueError(f"{path}:{n}: {mod}.{fn}: {kind} given twice")
-            out[mod][fn][kind] = None if m.group(3) else sexp.normalise(m.group(2))
-    for mod, fns in out.items():
-        for fn, cl in fns.items():
+            out[mod]["fns"][fn][kind] = None if m.group(3) else sexp.normalise(m.group(2))
+    for mod, sec in out.items():
+        for fn, cl in sec["fns"].items():
             for kind in ("pre", "post"):
                 if kind not in cl:
                     raise ValueError(f"{path}: {mod}.{fn}: no {kind} line")
     return out
 
 
-def refined_types(src_dir: Path, src: dict) -> set[str]:
-    """The type names that carry a `where` refinement, seen from `src`.
+# --- the JSON-AST, rendered as canonical clause text -------------------------
 
-    Types are collected from `src` and from every module it imports from
-    `src_dir`, transitively. A type is refined when its right-hand side holds
-    a `where`, or names (at any depth, qualified or not) a refined type, so an
-    alias of an alias is resolved. Names are compared unqualified, which can
-    only over-report (fail closed) when two modules share a type name.
-    """
-    types: dict[str, set[str]] = {}
-    refined: set[str] = set()
-    seen: set[str] = set()
-    todo = [src]
-    while todo:
-        m = todo.pop()
-        refined |= m["refined"]
-        for name, toks in m["types"].items():
-            types.setdefault(name, set()).update(toks)
-        for imp in m["imports"]:
-            if imp in seen:
+def render(node) -> str:
+    """One expression or type of the JSON-AST as `sexp.show` text.
+
+    Only the forms a contract of this library uses are known; anything else
+    is a read error, so an unknown construct can never compare equal."""
+    if not isinstance(node, dict):
+        raise ValueError(f"cannot render {node!r}")
+    k = node.get("kind")
+    if k == "op":
+        return "(" + " ".join([node["op"], *(render(a) for a in node["args"])]) + ")"
+    if k in ("app", "qual-app"):
+        fn = node.get("fn")
+        if not isinstance(fn, str):
+            raise ValueError(f"cannot render a {k} without a function name: {node!r}")
+        return "(" + " ".join([fn, *(render(a) for a in node["args"])]) + ")"
+    if k == "var":
+        return node["name"]
+    if k == "lit-int" and isinstance(node.get("value"), int) and not isinstance(node["value"], bool):
+        return str(node["value"])
+    if k == "lit-bool" and isinstance(node.get("value"), bool):
+        return "true" if node["value"] else "false"
+    # types
+    if k == "primitive":
+        return node["name"]
+    if k == "bytes-unsized":
+        return "bytes"
+    if k == "bytes" and isinstance(node.get("length"), int):
+        return f"bytes[{node['length']}]"
+    if k == "named":
+        return node["name"]
+    if k == "where":
+        return f"(where [{node['binding']}: {render(node['base_type'])}] {render(node['predicate'])})"
+    raise ValueError(f"cannot render the JSON-AST kind {k!r}")
+
+
+BUILTIN = re.compile(r"^(int|bool|bytes|bytes\[[0-9]+\])$")
+
+
+def emit(src_dir: Path, mod: str) -> list[dict]:
+    """The statements of `src_dir/<mod>.llmll`, as the compiler parses them."""
+    path = src_dir / f"{mod}.llmll"
+    if not path.exists():
+        raise ValueError(f"{mod}: no {path}")
+    # The compiler merges every (module ...) form of a file into one module
+    # and the JSON-AST drops the form, so the count is read from the text.
+    mods = [f for f in sexp.parse(path.read_text())
+            if isinstance(f, sexp.Lst) and f and f[0] == "module"]
+    if len(mods) != 1:
+        raise ValueError(f"{path}: expected one (module ...) form")
+    with tempfile.TemporaryDirectory(prefix="contracts-") as tmp:
+        p = subprocess.run([*llmll_cmd(), "build", str(path), "--emit", "-o", tmp],
+                           capture_output=True, text=True, timeout=TIMEOUT_S)
+        out = Path(tmp) / f"{mod}.ast.json"
+        if p.returncode != 0 or not out.exists():
+            raise ValueError(f"{mod}: llmll build --emit failed (exit {p.returncode}):\n{p.stdout}{p.stderr}")
+        doc = json.loads(out.read_text())
+    stmts = doc.get("statements") if isinstance(doc, dict) else None
+    if not isinstance(stmts, list):
+        raise ValueError(f"{mod}: the JSON-AST has no statement list")
+    return stmts
+
+
+def clause(fn: str, st: dict, kind: str) -> str | None:
+    """The one `pre` or `post` of a def, rendered; None when absent."""
+    many = st.get(f"{kind}_clauses")
+    if many is not None:
+        if len(many) != 1 or kind in st:
+            raise ValueError(f"{fn}: {kind} given twice")
+        return render(many[0]["expr"])
+    return render(st[kind]) if st.get(kind) is not None else None
+
+
+def type_errors(mod: str, fn: str, st: dict, decls: dict, listed: dict) -> list[str]:
+    """One line per parameter or return type that is not builtin and not a
+    module type written verbatim in the contracts section."""
+    errors: list[str] = []
+
+    def named_ok(name: str, seen: set[str]) -> str | None:
+        """None when `name` is listed verbatim (and every type it names is
+        too), else the reason."""
+        if name in seen:
+            return None
+        seen.add(name)
+        if name not in listed:
+            return f"{name} is not builtin and not defined in the contracts file"
+        if name not in decls:
+            return f"{name} is in the contracts file but not declared in {mod}.llmll"
+        have = f"(type {name} {render(decls[name])})"
+        if have != listed[name]:
+            return f"type {name} differs\n  contract: {listed[name]}\n  source:   {have}"
+        for sub in _named(decls[name]):
+            if not BUILTIN.match(sub):
+                why = named_ok(sub, seen)
+                if why:
+                    return why
+        return None
+
+    sigs = [(f"parameter {p.get('name')}", p.get("param_type")) for p in st.get("params") or []]
+    sigs.append(("return type", st.get("return_type")))
+    for what, ty in sigs:
+        if ty is None:
+            errors.append(f"{mod}.{fn}: the {what} has no type")
+            continue
+        text = render(ty)
+        if BUILTIN.match(text):
+            continue
+        if ty.get("kind") == "where":
+            errors.append(f"{mod}.{fn}: a {what.split()[0]} has an inline where refinement, "
+                          "a pre the contracts file does not show")
+            continue
+        if ty.get("kind") == "named":
+            why = named_ok(ty["name"], set())
+            if why is None:
                 continue
-            seen.add(imp)
-            # Builtin capability modules declare no user types.
-            if imp.split(".")[0] in ("wasi", "haskell"):
-                continue
-            # Fail closed on any import not read here: the compiler also finds
-            # imports in subdirectories, in .ast.json files and in the hub
-            # cache, and a `where` type there would restrict a parameter that
-            # this check never sees (adversary step 2 attempt 3, F1).
-            nested = src_dir.joinpath(*imp.split(".")).with_suffix(".llmll")
-            flat = src_dir / f"{imp}.llmll"
-            path = nested if nested.exists() else flat
-            if imp.startswith("hub.") or not path.exists():
-                raise ValueError(f"{src['name']}: import {imp} is not a .llmll under {src_dir}; "
-                                 "a refined type there would be unseen")
-            todo.append(sexp.module(path))
-    changed = True
-    while changed:
-        changed = False
-        for name, toks in types.items():
-            if name not in refined and ("where" in toks or toks & refined):
-                refined.add(name)
-                changed = True
-    return refined
+            tail = ty["name"].rsplit(".", 1)[-1]
+            errors.append(f"{mod}.{fn}: a {what.split()[0]} has the refined type {tail}, or may have: {why}")
+            continue
+        errors.append(f"{mod}.{fn}: the {what} {text} is not builtin and not defined in the contracts file")
+    return errors
+
+
+def _named(ty) -> set[str]:
+    """Every type name a type mentions."""
+    out: set[str] = set()
+    if isinstance(ty, dict):
+        if ty.get("kind") == "named":
+            out.add(ty["name"])
+        for v in ty.values():
+            out |= _named(v)
+    elif isinstance(ty, list):
+        for v in ty:
+            out |= _named(v)
+    return out
 
 
 def check(src_dir: Path, contracts: dict, modules: list[str]) -> list[str]:
@@ -113,23 +249,30 @@ def check(src_dir: Path, contracts: dict, modules: list[str]) -> list[str]:
         if mod not in contracts:
             errors.append(f"{mod}: no section in the contracts file")
             continue
-        src = sexp.module(src_dir / f"{mod}.llmll")
-        want, have = contracts[mod], src["defs"]
+        want, listed = contracts[mod]["fns"], contracts[mod]["types"]
+        have: dict[str, dict] = {}
+        decls: dict[str, dict] = {}
+        for st in emit(src_dir, mod):
+            k = st.get("kind") if isinstance(st, dict) else None
+            if k in FN_KINDS:
+                if st["name"] in have:
+                    raise ValueError(f"{mod}.llmll: {st['name']} defined twice")
+                have[st["name"]] = st
+            elif k == "type-decl":
+                if st["name"] in decls:
+                    raise ValueError(f"{mod}.llmll: type {st['name']} defined twice")
+                decls[st["name"]] = st["body"]
+            elif k not in OTHER_KINDS:
+                raise ValueError(f"{mod}.llmll: a statement of kind {k!r}, which this check does not read")
         for fn in sorted(set(want) - set(have)):
             errors.append(f"{mod}.{fn}: in the contracts file, not in {mod}.llmll")
         for fn in sorted(set(have) - set(want)):
             errors.append(f"{mod}.{fn}: in {mod}.llmll, not in the contracts file")
-        refined = refined_types(src_dir, src)
         for fn in sorted(have):
-            pform = sexp.parse(have[fn]["params"])
-            if "where" in sexp.tokens(sexp.Lst(pform)):
-                errors.append(f"{mod}.{fn}: a parameter has an inline where refinement, a pre the contracts file does not show")
-            ptoks = re.split(r"[\s\[\]()]+", have[fn]["params"])
-            for ty in sorted({tok.rsplit(".", 1)[-1] for tok in ptoks} & refined):
-                errors.append(f"{mod}.{fn}: a parameter has the refined type {ty}, a pre the contracts file does not show")
+            errors.extend(type_errors(mod, fn, have[fn], decls, listed))
         for fn in sorted(set(want) & set(have)):
             for kind in ("pre", "post"):
-                w, h = want[fn][kind], have[fn][kind]
+                w, h = want[fn][kind], clause(f"{mod}.{fn}", have[fn], kind)
                 if w != h:
                     errors.append(f"{mod}.{fn}: {kind} differs\n  contract: {w or 'none'}\n  source:   {h or 'none'}")
     return errors
@@ -146,7 +289,7 @@ def main(argv: list[str]) -> int:
         contracts = read_contracts(cpath)
         modules = a.modules or list(contracts)
         errors = check(a.dir, contracts, modules)
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
         print(f"contracts: {e}", file=sys.stderr)
         return 2
     for e in errors:
@@ -154,7 +297,7 @@ def main(argv: list[str]) -> int:
     if errors:
         print(f"contracts: {len(errors)} mismatch(es)")
         return 1
-    n = sum(len(contracts[m]) for m in modules)
+    n = sum(len(contracts[m]["fns"]) for m in modules)
     print(f"contracts: {n} functions in {len(modules)} modules match")
     return 0
 

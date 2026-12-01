@@ -42,11 +42,13 @@ import sexp  # noqa: E402
 HERE = Path(__file__).resolve().parent.parent
 REPO = HERE.parent.parent
 
-# The module table of Part A, with F2 (y4m deferred). A module not listed is
-# core at an unknown level; only `shell` changes the class.
+# The module table of Part A, with F2 (y4m deferred), and `at` split into five
+# modules (plan amendment 2026-11-30). A module not listed is core at an
+# unknown level; only `shell` changes the class.
 LEVELS = {
     "px": "L0", "geom": "L0",
-    "at": "L1", "pnmhdr": "L1",
+    "at-px": "L1", "at-flip": "L1", "at-crop": "L1", "at-resize": "L1", "at-blur": "L1",
+    "pnmhdr": "L1",
     "ops": "L2", "pnm": "L2",
     "main": "shell",
 }
@@ -120,6 +122,19 @@ def class_of(entry: dict, report: dict) -> str:
     return "covered" if entry.get("post_exact") is True else "shape-verified"
 
 
+def solver_limits(src: Path) -> dict[str, list[str]]:
+    """Per-module llmll global options from solver-limits.txt (at-resize only,
+    user decision 2026-11-30). A module not listed uses the default limits."""
+    f = src / "solver-limits.txt"
+    out: dict[str, list[str]] = {}
+    if f.exists():
+        for line in f.read_text().splitlines():
+            parts = line.split("#", 1)[0].split()
+            if parts:
+                out[parts[0]] = parts[1:]
+    return out
+
+
 def classify(src: Path, work: Path, modules: list[str]) -> list[dict]:
     if work.exists():
         shutil.rmtree(work)
@@ -127,16 +142,17 @@ def classify(src: Path, work: Path, modules: list[str]) -> list[dict]:
     for f in src.glob("*.llmll"):
         shutil.copy(f, work / f.name)
     cmd = llmll_cmd()
+    limits = solver_limits(src)
     rows: list[dict] = []
     for m in order(work, modules):
         if m not in modules:
-            p = subprocess.run([*cmd, "verify", f"{m}.llmll"], cwd=work,
+            p = subprocess.run([*cmd, *limits.get(m, []), "verify", f"{m}.llmll"], cwd=work,
                                capture_output=True, text=True, timeout=TIMEOUT_S)
             if p.returncode != 0:
                 raise RuntimeError(f"verify of the import {m} failed (exit {p.returncode}):\n{p.stdout}{p.stderr}")
             continue
         own = sexp.module(work / f"{m}.llmll")["defs"]
-        p = subprocess.run([*cmd, "--json", "verify", "--trust-report", "--determinacy", f"{m}.llmll"],
+        p = subprocess.run([*cmd, *limits.get(m, []), "--json", "verify", "--trust-report", "--determinacy", f"{m}.llmll"],
                            cwd=work, capture_output=True, text=True, timeout=TIMEOUT_S)
         doc = _json(p.stdout)
         report = doc.get("trust_report") if isinstance(doc, dict) else None

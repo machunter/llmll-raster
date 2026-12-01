@@ -1,0 +1,14 @@
+;; IMAGE-LIB-1, level L1: the nearest-neighbour resize generator: i indexes a dw x dh image.
+;; Each post restates its source index from i, with stride (* w c):
+;; y = (/ i (* w c)), x = (/ (mod i (* w c)) c), k = (mod i c).
+;; Contracts: CONTRACTS.md (normative). No def calls a def in this module;
+;; each body calls geom or px and reads with bytes-get. The at generators
+;; are split over five modules so each verifies within the default solver
+;; limits (plan amendment 2026-11-30).
+(module at-resize
+  (import geom)
+  (export resize-at)
+  (def resize-at [buf: bytes w: int h: int c: int dw: int dh: int i: int] -> int
+    (pre (and (and (>= w 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* (* w h) c) 268435456) (= (bytes-length buf) (* (* w h) c)))))) (and (>= dw 1) (and (>= dh 1) (and (<= (* (* dw dh) c) 268435456) (and (>= i 0) (< i (* (* dw dh) c))))))))
+    (post (= result (bytes-get buf (+ (* (+ (* (/ (* (/ i (* dw c)) h) dh) w) (/ (* (/ (mod i (* dw c)) c) w) dw)) c) (mod i c)))))
+    (let [(y (geom.row-of dw c dh i)) (x (geom.col-of dw c dh i)) (k (geom.chan-of c i)) (sy (geom.scale-src h dh y)) (sx (geom.scale-src w dw x)) (j (geom.offset w h c sy sx k))] (bytes-get buf j))))

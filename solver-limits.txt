@@ -1,0 +1,6 @@
+# Per-module solver limits beyond the defaults (IMAGE-LIB-1, user decision 2026-11-30).
+# resize-at alone peaks at 1.90-2.06 GB against the 2048 MB default, so it passes or
+# fails by chance. It is one function and cannot be split further. Every module not
+# listed here uses the defaults. Format: <module> <llmll global options>.
+# Read by build.sh, tools/classify.py and scripts/tests/test_image_lib_1.py.
+at-resize --solver-mem-mb 4096
