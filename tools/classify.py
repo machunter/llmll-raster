@@ -1,7 +1,8 @@
 """Classify each image-library function (Part D of the image-library design).
 
     python3 -I tools/classify.py [--dir DIR] [--work DIR] [--json]
-                                 [--require-covered] MODULE ...
+                                 [--require-covered | --require-class CLASS]
+                                 MODULE ...
 
 Copies every `.llmll` of DIR (default: examples/image) into a fresh work copy
 (default: DIR/work/classify), verifies the imports of each MODULE leaf first,
@@ -21,7 +22,9 @@ The classes, recomputed from the compiler on every run:
 
 Only the module's own functions are classified, never the `<import>.*`
 entries an importer's report also lists. With `--require-covered`, the exit
-code is 1 unless every function printed is covered. The llmll binary comes
+code is 1 unless every function printed is covered; with `--require-class
+CLASS`, unless every function printed has that class (the `ops` functions,
+whose posts state the length only, are required `shape-verified`). The llmll binary comes
 from LLMLL_BIN, else LLMLL, else the stack build in ../../compiler.
 """
 
@@ -182,7 +185,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--dir", type=Path, default=HERE)
     ap.add_argument("--work", type=Path, default=None, help="default: DIR/work/classify")
     ap.add_argument("--json", action="store_true", help="print the rows as one JSON list")
-    ap.add_argument("--require-covered", action="store_true")
+    req = ap.add_mutually_exclusive_group()
+    req.add_argument("--require-covered", action="store_const", const="covered", dest="require")
+    req.add_argument("--require-class", choices=("covered", "shape-verified", "uncovered", "shell"),
+                     dest="require")
     ap.add_argument("modules", nargs="+")
     a = ap.parse_args(argv)
     work = a.work or a.dir / "work" / "classify"
@@ -200,7 +206,7 @@ def main(argv: list[str]) -> int:
         for r in rows:
             counts[r["class"]] = counts.get(r["class"], 0) + 1
         print("classify: " + ", ".join(f"{v} {k}" for k, v in sorted(counts.items())))
-    if a.require_covered and any(r["class"] != "covered" for r in rows):
+    if a.require and any(r["class"] != a.require for r in rows):
         return 1
     return 0
 

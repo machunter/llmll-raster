@@ -1,0 +1,113 @@
+;; IMAGE-LIB-1: whole-image properties of the ops module, run by `llmll test`.
+;; The solver proves each per-pixel statement once, in its at generator, at a
+;; symbolic index; an ops post states the length only (Part A, "What is
+;; proved, and where"). These checks state the whole-image results as tested
+;; evidence. Each raster is small: w and h in 1..4, c in {1, 3}, with bytes
+;; drawn from a seed. ops.blur is not in this release (step 4 BLOCKED for
+;; ops.blur only), so it has no property here.
+(module props
+  (import ops)
+  (open ops)
+  ;; Byte i of a test raster: a fixed pattern shifted by the seed.
+  (def fill-at [s: int i: int] -> int
+    (post (and (>= result 0) (<= result 255)))
+    (mod (+ (* i 37) (abs s)) 256))
+  (def dim [k: int] -> int
+    (post (and (>= result 1) (<= result 4)))
+    (+ 1 (mod (abs k) 4)))
+  (def chans [k: int] -> int
+    (post (or (= result 1) (= result 3)))
+    (if (= (mod (abs k) 2) 0) 1 3))
+  (check "invert: each byte is 255 minus the input byte" :subject invert
+    (for-all [ws: int hs: int cs: int s: int]
+      (let [(w (dim ws)) (h (dim hs)) (c (chans cs))
+            (buf (bytes-tabulate (* (* w h) c) fill-at s))
+            (out (invert buf w h c))]
+        (and (= (bytes-length out) (bytes-length buf))
+             (list-fold (range 0 (bytes-length buf)) true
+               (fn [a: bool i: int] (and a (= (bytes-get out i) (- 255 (bytes-get buf i))))))))))
+  (check "hflip twice is the identity" :subject hflip
+    (for-all [ws: int hs: int cs: int s: int]
+      (let [(w (dim ws)) (h (dim hs)) (c (chans cs))
+            (buf (bytes-tabulate (* (* w h) c) fill-at s))]
+        (= (bytes-to-list (hflip (hflip buf w h c) w h c)) (bytes-to-list buf)))))
+  (check "vflip twice is the identity" :subject vflip
+    (for-all [ws: int hs: int cs: int s: int]
+      (let [(w (dim ws)) (h (dim hs)) (c (chans cs))
+            (buf (bytes-tabulate (* (* w h) c) fill-at s))]
+        (= (bytes-to-list (vflip (vflip buf w h c) w h c)) (bytes-to-list buf)))))
+  (check "crop of the whole image is the identity" :subject crop
+    (for-all [ws: int hs: int cs: int s: int]
+      (let [(w (dim ws)) (h (dim hs)) (c (chans cs))
+            (buf (bytes-tabulate (* (* w h) c) fill-at s))]
+        (= (bytes-to-list (crop buf w h c 0 0 w h)) (bytes-to-list buf)))))
+  (check "resize to the same size is the identity" :subject resize
+    (for-all [ws: int hs: int cs: int s: int]
+      (let [(w (dim ws)) (h (dim hs)) (c (chans cs))
+            (buf (bytes-tabulate (* (* w h) c) fill-at s))]
+        (= (bytes-to-list (resize buf w h c w h)) (bytes-to-list buf)))))
+  (check "threshold yields only 0 and 255" :subject threshold
+    (for-all [ws: int hs: int cs: int s: int t: int]
+      (let [(w (dim ws)) (h (dim hs)) (c (chans cs))
+            (buf (bytes-tabulate (* (* w h) c) fill-at s))
+            (out (threshold buf w h c (mod (abs t) 256)))]
+        (list-fold (bytes-to-list out) true
+          (fn [a: bool v: int] (and a (or (= v 0) (= v 255))))))))
+  (check "grayscale has one byte per pixel, the mean of its three samples" :subject grayscale
+    (for-all [ws: int hs: int s: int]
+      (let [(w (dim ws)) (h (dim hs))
+            (buf (bytes-tabulate (* (* w h) 3) fill-at s))
+            (out (grayscale buf w h 3))]
+        (and (= (bytes-length out) (* w h))
+             (list-fold (range 0 (* w h)) true
+               (fn [a: bool i: int]
+                 (and a (= (bytes-get out i)
+                           (/ (+ (bytes-get buf (* 3 i)) (+ (bytes-get buf (+ (* 3 i) 1)) (bytes-get buf (+ (* 3 i) 2)))) 3)))))))))
+  (check "hflip: byte (y, x, k) is the input byte (y, w-1-x, k)" :subject hflip
+    (for-all [ws: int hs: int cs: int s: int]
+      (let [(w (dim ws)) (h (dim hs)) (c (chans cs))
+            (buf (bytes-tabulate (* (* w h) c) fill-at s))
+            (out (hflip buf w h c))]
+        (list-fold (range 0 (bytes-length buf)) true
+          (fn [a: bool i: int]
+            (and a (= (bytes-get out i)
+                      (bytes-get buf (+ (* (+ (* (/ i (* w c)) w) (- (- w 1) (/ (mod i (* w c)) c))) c) (mod i c))))))))))
+  (check "vflip: byte (y, x, k) is the input byte (h-1-y, x, k)" :subject vflip
+    (for-all [ws: int hs: int cs: int s: int]
+      (let [(w (dim ws)) (h (dim hs)) (c (chans cs))
+            (buf (bytes-tabulate (* (* w h) c) fill-at s))
+            (out (vflip buf w h c))]
+        (list-fold (range 0 (bytes-length buf)) true
+          (fn [a: bool i: int]
+            (and a (= (bytes-get out i)
+                      (bytes-get buf (+ (* (+ (* (- (- h 1) (/ i (* w c))) w) (/ (mod i (* w c)) c)) c) (mod i c))))))))))
+  (check "threshold: each byte is 255 when the input byte is at least t, else 0" :subject threshold
+    (for-all [ws: int hs: int cs: int s: int tt: int]
+      (let [(w (dim ws)) (h (dim hs)) (c (chans cs)) (t (mod (abs tt) 256))
+            (buf (bytes-tabulate (* (* w h) c) fill-at s))
+            (out (threshold buf w h c t))]
+        (list-fold (range 0 (bytes-length buf)) true
+          (fn [a: bool i: int]
+            (and a (= (bytes-get out i) (if (>= (bytes-get buf i) t) 255 0))))))))
+  (check "crop: byte (y, x, k) is the input byte (y0+y, x0+x, k)" :subject crop
+    (for-all [ws: int hs: int cs: int s: int a0: int b0: int a1: int b1: int]
+      (let [(w (dim ws)) (h (dim hs)) (c (chans cs))
+            (x0 (mod (abs a0) w)) (y0 (mod (abs b0) h))
+            (cw (+ 1 (mod (abs a1) (- w x0)))) (ch (+ 1 (mod (abs b1) (- h y0))))
+            (buf (bytes-tabulate (* (* w h) c) fill-at s))
+            (out (crop buf w h c x0 y0 cw ch))]
+        (and (= (bytes-length out) (* (* cw ch) c))
+             (list-fold (range 0 (bytes-length out)) true
+               (fn [a: bool i: int]
+                 (and a (= (bytes-get out i)
+                           (bytes-get buf (+ (* (+ (* (+ y0 (/ i (* cw c))) w) (+ x0 (/ (mod i (* cw c)) c))) c) (mod i c)))))))))))
+  (check "resize: byte (y, x, k) is the input byte (y*h/dh, x*w/dw, k)" :subject resize
+    (for-all [ws: int hs: int cs: int s: int a1: int b1: int]
+      (let [(w (dim ws)) (h (dim hs)) (c (chans cs)) (dw (dim a1)) (dh (dim b1))
+            (buf (bytes-tabulate (* (* w h) c) fill-at s))
+            (out (resize buf w h c dw dh))]
+        (and (= (bytes-length out) (* (* dw dh) c))
+             (list-fold (range 0 (bytes-length out)) true
+               (fn [a: bool i: int]
+                 (and a (= (bytes-get out i)
+                           (bytes-get buf (+ (* (+ (* (/ (* (/ i (* dw c)) h) dh) w) (/ (* (/ (mod i (* dw c)) c) w) dw)) c) (mod i c))))))))))))

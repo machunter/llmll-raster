@@ -1,0 +1,43 @@
+;; IMAGE-LIB-1, level L2: whole-image operations.
+;; Each body is one bytes-tabulate over an imported at generator, so byte i of
+;; the result is the generator's value at i, which its exact post states.
+;; Each post states the length only (shape-verified, Part D): a caller learns
+;; the length and not the content. props.llmll tests the content.
+;; Contracts: CONTRACTS.md (normative). No def calls a def in this module.
+;; ops.blur is not here: its generator at-blur.blur-at is not body-faithful
+;; (the product limit, F1 exemption), so a strict-core def cannot call it
+;; (plan amendment 2026-11-30: step 4 stops BLOCKED for ops.blur only).
+(module ops
+  (import at-px)
+  (import at-flip)
+  (import at-crop)
+  (import at-resize)
+  (export invert threshold grayscale hflip vflip crop resize)
+  (def invert [buf: bytes w: int h: int c: int] -> bytes
+    (pre (and (>= w 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* (* w h) c) 268435456) (= (bytes-length buf) (* (* w h) c)))))))
+    (post (= (bytes-length result) (bytes-length buf)))
+    (bytes-tabulate (bytes-length buf) at-px.invert-at buf w h c))
+  (def threshold [buf: bytes w: int h: int c: int t: int] -> bytes
+    (pre (and (and (>= w 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* (* w h) c) 268435456) (= (bytes-length buf) (* (* w h) c)))))) (and (>= t 0) (<= t 255))))
+    (post (= (bytes-length result) (bytes-length buf)))
+    (bytes-tabulate (bytes-length buf) at-px.threshold-at buf w h c t))
+  (def grayscale [buf: bytes w: int h: int c: int] -> bytes
+    (pre (and (and (>= w 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* (* w h) c) 268435456) (= (bytes-length buf) (* (* w h) c)))))) (= c 3)))
+    (post (= (bytes-length result) (* w h)))
+    (bytes-tabulate (* w h) at-px.gray-at buf w h c))
+  (def hflip [buf: bytes w: int h: int c: int] -> bytes
+    (pre (and (>= w 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* (* w h) c) 268435456) (= (bytes-length buf) (* (* w h) c)))))))
+    (post (= (bytes-length result) (bytes-length buf)))
+    (bytes-tabulate (bytes-length buf) at-flip.hflip-at buf w h c))
+  (def vflip [buf: bytes w: int h: int c: int] -> bytes
+    (pre (and (>= w 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* (* w h) c) 268435456) (= (bytes-length buf) (* (* w h) c)))))))
+    (post (= (bytes-length result) (bytes-length buf)))
+    (bytes-tabulate (bytes-length buf) at-flip.vflip-at buf w h c))
+  (def crop [buf: bytes w: int h: int c: int x0: int y0: int cw: int ch: int] -> bytes
+    (pre (and (and (>= w 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* (* w h) c) 268435456) (= (bytes-length buf) (* (* w h) c)))))) (and (>= x0 0) (and (>= y0 0) (and (>= cw 1) (and (>= ch 1) (and (<= (+ x0 cw) w) (<= (+ y0 ch) h))))))))
+    (post (= (bytes-length result) (* (* cw ch) c)))
+    (bytes-tabulate (* (* cw ch) c) at-crop.crop-at buf w h c x0 y0 cw ch))
+  (def resize [buf: bytes w: int h: int c: int dw: int dh: int] -> bytes
+    (pre (and (and (>= w 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* (* w h) c) 268435456) (= (bytes-length buf) (* (* w h) c)))))) (and (>= dw 1) (and (>= dh 1) (<= (* (* dw dh) c) 268435456)))))
+    (post (= (bytes-length result) (* (* dw dh) c)))
+    (bytes-tabulate (* (* dw dh) c) at-resize.resize-at buf w h c dw dh)))

@@ -10,6 +10,12 @@ every check below reads that JSON-AST, not the source text.
 For each module, the `def`s and `def-shell`s of the JSON-AST and the `###`
 entries of its section must be the same set, and each `pre` and `post` must
 equal the contract clause after whitespace normalisation (`none` = no clause).
+Each entry also records the signature as declared, on one line
+``- sig: `[p1: T1 ... pn: Tn] -> R` ``: the parameter names, their order,
+their types and the return type must equal the source's, as the compiler
+parses them (plan amendment 2026-12-01: a `bytes[n]` type is a length pre, so
+retyping a parameter must show in the contracts file). An entry without a sig
+line is a mismatch.
 Every parameter type and the return type of a listed function must be a
 builtin (`int`, `bool`, `bytes`, `bytes[n]`) or a type of the same module
 whose declaration is written verbatim in the section, as a line
@@ -18,7 +24,7 @@ is followed: any other type (a `where` type, a named type the section does not
 define, an imported type) is a mismatch, since its refinement would be a pre
 the contracts file does not show.
 
-A clause given twice, a def defined twice, a statement kind other than
+A clause or sig given twice, a def defined twice, a statement kind other than
 `import`, `export`, `type-decl`, `def` and `def-shell`, or a source with other
 than one `(module ...)` form is a read error (the compiler conjoins every
 clause and merges every module form). So is an expression or type the
@@ -48,6 +54,7 @@ import sexp  # noqa: E402
 HERE = Path(__file__).resolve().parent.parent
 REPO = HERE.parent.parent
 _CLAUSE = re.compile(r"^- (pre|post|type): (?:`(.*)`|(none))\s*$")
+_SIG = re.compile(r"^- sig: `(.+)`\s*$")
 TIMEOUT_S = 120
 FN_KINDS = ("def", "def-shell")
 OTHER_KINDS = ("import", "export", "type-decl")
@@ -63,8 +70,8 @@ def llmll_cmd() -> list[str]:
 
 
 def read_contracts(path: Path) -> dict[str, dict]:
-    """{module: {'fns': {function: {'pre': text|None, 'post': text|None}},
-    'types': {name: text}}}."""
+    """{module: {'fns': {function: {'pre': text|None, 'post': text|None,
+    'sig': text (when given)}}, 'types': {name: text}}}."""
     out: dict[str, dict] = {}
     mod = fn = None
     for n, line in enumerate(path.read_text().splitlines(), 1):
@@ -90,6 +97,13 @@ def read_contracts(path: Path) -> dict[str, dict]:
             if name in out[mod]["types"]:
                 raise ValueError(f"{path}:{n}: {mod}: type {name} given twice")
             out[mod]["types"][name] = sexp.show(form[0])
+        elif line.startswith("- sig:"):
+            m = _SIG.match(line)
+            if fn is None or m is None:
+                raise ValueError(f"{path}:{n}: cannot read sig line")
+            if "sig" in out[mod]["fns"][fn]:
+                raise ValueError(f"{path}:{n}: {mod}.{fn}: sig given twice")
+            out[mod]["fns"][fn]["sig"] = " ".join(m.group(1).split())
         elif line.startswith("- pre:") or line.startswith("- post:"):
             m = _CLAUSE.match(line)
             if fn is None or m is None:
@@ -178,6 +192,16 @@ def clause(fn: str, st: dict, kind: str) -> str | None:
             raise ValueError(f"{fn}: {kind} given twice")
         return render(many[0]["expr"])
     return render(st[kind]) if st.get(kind) is not None else None
+
+
+def signature(st: dict) -> str:
+    """The declared signature of a def, `[p1: T1 ... pn: Tn] -> R`, rendered
+    from the JSON-AST. A parameter or return without a type renders as `?`,
+    which never equals a contract (type_errors reports it too)."""
+    def ty(t) -> str:
+        return "?" if t is None else render(t)
+    params = " ".join(f"{p.get('name')}: {ty(p.get('param_type'))}" for p in st.get("params") or [])
+    return f"[{params}] -> {ty(st.get('return_type'))}"
 
 
 def type_errors(mod: str, fn: str, st: dict, decls: dict, listed: dict) -> list[str]:
@@ -271,6 +295,9 @@ def check(src_dir: Path, contracts: dict, modules: list[str]) -> list[str]:
         for fn in sorted(have):
             errors.extend(type_errors(mod, fn, have[fn], decls, listed))
         for fn in sorted(set(want) & set(have)):
+            w, h = want[fn].get("sig"), signature(have[fn])
+            if w != h:
+                errors.append(f"{mod}.{fn}: sig differs\n  contract: {w or 'none'}\n  source:   {h}")
             for kind in ("pre", "post"):
                 w, h = want[fn][kind], clause(f"{mod}.{fn}", have[fn], kind)
                 if w != h:
