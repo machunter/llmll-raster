@@ -1,0 +1,207 @@
+;; IMAGE-LIB-1, level L2: the PNM codec, P5 (gray, c = 1) and P6 (RGB, c = 3),
+;; maxval 255, binary samples. The header is the magic, then width, height and
+;; maxval as decimal numbers, each after one or more whitespace bytes, then one
+;; whitespace byte, then the w*h*c samples.
+;; Decode slices the input and never allocates from a header number (Part A,
+;; "Untrusted input", rules 1 to 4). Every fault is a negative sentinel:
+;;   -1 not a P5 or P6 file          -2 malformed header
+;;   -3 a number of 10 or more digits (the digit cap, pnmhdr.num-end)
+;;   -4 a comment ('#') in the header (refused in this release)
+;;   -5 a width or height of 0       -6 a maxval other than 255
+;;   -7 w*h*c above the cap 2^28     -8 w*h*c differs from the payload size
+;; header-end makes the size check (-7, -8) before it returns an offset, and
+;; payload slices only at an offset header-end returned (rules 2 and 3).
+;; Every function is shape-verified (F1): an exact post would need a quantifier
+;; over the header bytes, or a call to an imported def (POST-CALL-XMOD-1).
+;; Each is def-shell because payload calls header-end, a function of this
+;; module, and the others share its scan.
+;; Contracts: CONTRACTS.md (normative).
+(module pnm
+  (import pnmhdr)
+  (export pnm-c pnm-w pnm-h pnm-maxval header-end payload encode)
+  ;; The channel count from the magic: 1 for P5, 3 for P6.
+  (def-shell pnm-c [buf: bytes] -> int
+    (post (or (< result 0) (>= result 1)))
+    (if (< (bytes-length buf) 2) -1
+      (if (= (bytes-get buf 0) 80)
+        (if (= (bytes-get buf 1) 53) 1
+          (if (= (bytes-get buf 1) 54) 3 -1))
+        -1)))
+  ;; The width, the first header number.
+  (def-shell pnm-w [buf: bytes] -> int
+    (post (or (< result 0) (>= result 1)))
+    (if (< (bytes-length buf) 2) -1
+      (if (= (bytes-get buf 0) 80)
+        (if (or (= (bytes-get buf 1) 53) (= (bytes-get buf 1) 54))
+          (let [(s1 (pnmhdr.skip-ws buf 2))]
+            (if (= s1 2) -2
+              (if (>= s1 (bytes-length buf)) -2
+                (if (= (bytes-get buf s1) 35) -4
+                  (let [(e1 (pnmhdr.num-end buf s1))]
+                    (if (< e1 0) (if (pnmhdr.is-digit (bytes-get buf s1)) -3 -2)
+                      (let [(v1 (pnmhdr.num-val buf s1 e1))]
+                        (if (< v1 1) -5 v1))))))))
+          -1)
+        -1)))
+  ;; The height, the second header number.
+  (def-shell pnm-h [buf: bytes] -> int
+    (post (or (< result 0) (>= result 1)))
+    (if (< (bytes-length buf) 2) -1
+      (if (= (bytes-get buf 0) 80)
+        (if (or (= (bytes-get buf 1) 53) (= (bytes-get buf 1) 54))
+          (let [(s1 (pnmhdr.skip-ws buf 2))]
+            (if (= s1 2) -2
+              (if (>= s1 (bytes-length buf)) -2
+                (if (= (bytes-get buf s1) 35) -4
+                  (let [(e1 (pnmhdr.num-end buf s1))]
+                    (if (< e1 0) (if (pnmhdr.is-digit (bytes-get buf s1)) -3 -2)
+                      (let [(v1 (pnmhdr.num-val buf s1 e1))]
+                        (let [(s2 (pnmhdr.skip-ws buf e1))]
+                          (if (= s2 e1) -2
+                            (if (>= s2 (bytes-length buf)) -2
+                              (if (= (bytes-get buf s2) 35) -4
+                                (let [(e2 (pnmhdr.num-end buf s2))]
+                                  (if (< e2 0) (if (pnmhdr.is-digit (bytes-get buf s2)) -3 -2)
+                                    (let [(v2 (pnmhdr.num-val buf s2 e2))]
+                                      (if (< v2 1) -5 v2)))))))))))))))
+          -1)
+        -1)))
+  ;; The maxval, the third header number.
+  (def-shell pnm-maxval [buf: bytes] -> int
+    (post (or (< result 0) (>= result 1)))
+    (if (< (bytes-length buf) 2) -1
+      (if (= (bytes-get buf 0) 80)
+        (if (or (= (bytes-get buf 1) 53) (= (bytes-get buf 1) 54))
+          (let [(s1 (pnmhdr.skip-ws buf 2))]
+            (if (= s1 2) -2
+              (if (>= s1 (bytes-length buf)) -2
+                (if (= (bytes-get buf s1) 35) -4
+                  (let [(e1 (pnmhdr.num-end buf s1))]
+                    (if (< e1 0) (if (pnmhdr.is-digit (bytes-get buf s1)) -3 -2)
+                      (let [(v1 (pnmhdr.num-val buf s1 e1))]
+                        (let [(s2 (pnmhdr.skip-ws buf e1))]
+                          (if (= s2 e1) -2
+                            (if (>= s2 (bytes-length buf)) -2
+                              (if (= (bytes-get buf s2) 35) -4
+                                (let [(e2 (pnmhdr.num-end buf s2))]
+                                  (if (< e2 0) (if (pnmhdr.is-digit (bytes-get buf s2)) -3 -2)
+                                    (let [(v2 (pnmhdr.num-val buf s2 e2))]
+                                      (let [(s3 (pnmhdr.skip-ws buf e2))]
+                                        (if (= s3 e2) -2
+                                          (if (>= s3 (bytes-length buf)) -2
+                                            (if (= (bytes-get buf s3) 35) -4
+                                              (let [(e3 (pnmhdr.num-end buf s3))]
+                                                (if (< e3 0) (if (pnmhdr.is-digit (bytes-get buf s3)) -3 -2)
+                                                  (let [(v3 (pnmhdr.num-val buf s3 e3))]
+                                                    (if (< v3 1) -6 v3))))))))))))))))))))))
+          -1)
+        -1)))
+  ;; The offset of the first sample, after every header check and the size
+  ;; check (rule 2); a negative sentinel for the first fault found.
+  (def-shell header-end [buf: bytes] -> int
+    (post (or (< result 0) (and (>= result 1) (<= result (bytes-length buf)))))
+    (if (< (bytes-length buf) 2) -1
+      (if (= (bytes-get buf 0) 80)
+        (if (or (= (bytes-get buf 1) 53) (= (bytes-get buf 1) 54))
+          (let [(s1 (pnmhdr.skip-ws buf 2))]
+            (if (= s1 2) -2
+              (if (>= s1 (bytes-length buf)) -2
+                (if (= (bytes-get buf s1) 35) -4
+                  (let [(e1 (pnmhdr.num-end buf s1))]
+                    (if (< e1 0) (if (pnmhdr.is-digit (bytes-get buf s1)) -3 -2)
+                      (let [(v1 (pnmhdr.num-val buf s1 e1))]
+                        (let [(s2 (pnmhdr.skip-ws buf e1))]
+                          (if (= s2 e1) -2
+                            (if (>= s2 (bytes-length buf)) -2
+                              (if (= (bytes-get buf s2) 35) -4
+                                (let [(e2 (pnmhdr.num-end buf s2))]
+                                  (if (< e2 0) (if (pnmhdr.is-digit (bytes-get buf s2)) -3 -2)
+                                    (let [(v2 (pnmhdr.num-val buf s2 e2))]
+                                      (let [(s3 (pnmhdr.skip-ws buf e2))]
+                                        (if (= s3 e2) -2
+                                          (if (>= s3 (bytes-length buf)) -2
+                                            (if (= (bytes-get buf s3) 35) -4
+                                              (let [(e3 (pnmhdr.num-end buf s3))]
+                                                (if (< e3 0) (if (pnmhdr.is-digit (bytes-get buf s3)) -3 -2)
+                                                  (let [(v3 (pnmhdr.num-val buf s3 e3))]
+                                                    (if (>= e3 (bytes-length buf)) -2
+                                                      (if (pnmhdr.is-ws (bytes-get buf e3))
+                                                        (if (or (< v1 1) (< v2 1)) -5
+                                                          (if (= v3 255)
+                                                            (if (= (bytes-get buf 1) 53)
+                                                              (if (> (* (* v1 v2) 1) 268435456) -7
+                                                                (if (= (- (bytes-length buf) (+ e3 1)) (* (* v1 v2) 1)) (+ e3 1) -8))
+                                                              (if (> (* (* v1 v2) 3) 268435456) -7
+                                                                (if (= (- (bytes-length buf) (+ e3 1)) (* (* v1 v2) 3)) (+ e3 1) -8)))
+                                                            -6))
+                                                        -2)))))))))))))))))))))))
+          -1)
+        -1)))
+  ;; The samples: the bytes after the header, or no bytes when header-end
+  ;; gives a sentinel. A slice only, never an allocation (rule 3).
+  (def-shell payload [buf: bytes] -> bytes
+    (post (<= (bytes-length result) (bytes-length buf)))
+    (let [(he (header-end buf))]
+      (if (< he 0)
+          (bytes-slice buf 0 0)
+          (bytes-slice buf he (bytes-length buf)))))
+  ;; A P5 (c = 1) or P6 file: the header, then the samples of buf. Each
+  ;; header number is written from its nine decimal digits, less the leading
+  ;; zeros, with bytes-make and bytes-concat (int-to-string is outside the
+  ;; verified fragment). The pre bounds w and h by nine digits.
+  (def-shell encode [buf: bytes w: int h: int c: int] -> bytes
+    (pre (and (>= w 1) (and (<= w 999999999) (and (>= h 1) (<= h 999999999)))))
+    (post (> (bytes-length result) (bytes-length buf)))
+    (let [(w8 (bytes-make 1 (+ 48 (mod (/ w 100000000) 10))))
+          (w7 (bytes-make 1 (+ 48 (mod (/ w 10000000) 10))))
+          (w6 (bytes-make 1 (+ 48 (mod (/ w 1000000) 10))))
+          (w5 (bytes-make 1 (+ 48 (mod (/ w 100000) 10))))
+          (w4 (bytes-make 1 (+ 48 (mod (/ w 10000) 10))))
+          (w3 (bytes-make 1 (+ 48 (mod (/ w 1000) 10))))
+          (w2 (bytes-make 1 (+ 48 (mod (/ w 100) 10))))
+          (w1 (bytes-make 1 (+ 48 (mod (/ w 10) 10))))
+          (w0 (bytes-make 1 (+ 48 (mod (/ w 1) 10))))
+          (wc7 (bytes-concat w8 w7))
+          (wc6 (bytes-concat wc7 w6))
+          (wc5 (bytes-concat wc6 w5))
+          (wc4 (bytes-concat wc5 w4))
+          (wc3 (bytes-concat wc4 w3))
+          (wc2 (bytes-concat wc3 w2))
+          (wc1 (bytes-concat wc2 w1))
+          (wc0 (bytes-concat wc1 w0))
+          (wn (if (>= w 100000000) 9 (if (>= w 10000000) 8 (if (>= w 1000000) 7 (if (>= w 100000) 6 (if (>= w 10000) 5 (if (>= w 1000) 4 (if (>= w 100) 3 (if (>= w 10) 2 1)))))))))
+          (wd (bytes-slice wc0 (- 9 wn) 9))
+          (h8 (bytes-make 1 (+ 48 (mod (/ h 100000000) 10))))
+          (h7 (bytes-make 1 (+ 48 (mod (/ h 10000000) 10))))
+          (h6 (bytes-make 1 (+ 48 (mod (/ h 1000000) 10))))
+          (h5 (bytes-make 1 (+ 48 (mod (/ h 100000) 10))))
+          (h4 (bytes-make 1 (+ 48 (mod (/ h 10000) 10))))
+          (h3 (bytes-make 1 (+ 48 (mod (/ h 1000) 10))))
+          (h2 (bytes-make 1 (+ 48 (mod (/ h 100) 10))))
+          (h1 (bytes-make 1 (+ 48 (mod (/ h 10) 10))))
+          (h0 (bytes-make 1 (+ 48 (mod (/ h 1) 10))))
+          (hc7 (bytes-concat h8 h7))
+          (hc6 (bytes-concat hc7 h6))
+          (hc5 (bytes-concat hc6 h5))
+          (hc4 (bytes-concat hc5 h4))
+          (hc3 (bytes-concat hc4 h3))
+          (hc2 (bytes-concat hc3 h2))
+          (hc1 (bytes-concat hc2 h1))
+          (hc0 (bytes-concat hc1 h0))
+          (hn (if (>= h 100000000) 9 (if (>= h 10000000) 8 (if (>= h 1000000) 7 (if (>= h 100000) 6 (if (>= h 10000) 5 (if (>= h 1000) 4 (if (>= h 100) 3 (if (>= h 10) 2 1)))))))))
+          (hd (bytes-slice hc0 (- 9 hn) 9))
+          (kc (if (= c 1) 53 54))
+          (mg (bytes-make 1 80))
+          (kd (bytes-make 1 kc))
+          (lf (bytes-make 1 10))
+          (sp (bytes-make 1 32))
+          (mx (bytes-from-string "255"))
+          (t1 (bytes-concat mg kd))
+          (t2 (bytes-concat t1 lf))
+          (t3 (bytes-concat t2 wd))
+          (t4 (bytes-concat t3 sp))
+          (t5 (bytes-concat t4 hd))
+          (t6 (bytes-concat t5 lf))
+          (t7 (bytes-concat t6 mx))
+          (t8 (bytes-concat t7 lf))]
+      (bytes-concat t8 buf))))

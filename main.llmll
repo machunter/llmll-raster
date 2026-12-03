@@ -1,0 +1,175 @@
+;; IMAGE-LIB-1, the shell: the image command line.
+;;
+;;   image invert    IN OUT
+;;   image threshold IN OUT T            T in 0..255
+;;   image grayscale IN OUT              IN must be P6 (RGB); OUT is P5
+;;   image hflip     IN OUT
+;;   image vflip     IN OUT
+;;   image crop      IN OUT X0 Y0 CW CH  the CW x CH window at (X0, Y0)
+;;   image resize    IN OUT DW DH        nearest neighbour to DW x DH
+;;
+;; IN and OUT are binary PNM files, P5 (gray) or P6 (RGB), maxval 255. The
+;; built executable is named after this module (`main`).
+;;
+;; def-shell only (Part A, module table: the shell is counted apart). It reads
+;; IN whole as bytes, decodes it with pnm (every header fault is a sentinel,
+;; reported here as a message, exit 1, and no OUT is written), applies one ops
+;; function and writes OUT whole. The raster invariant is the `pre` of each ops
+;; function; a def-shell call checks it at run time, which --contracts never
+;; strips, so it is the backstop behind the decoder's checks (rule 4).
+;;
+;; A `cli` loop over the Command/Response model. State = (phase, (args, msg)):
+;;   phase 0 want args  -> RList args : check them, read IN as bytes
+;;   phase 1 reading IN -> RBytes buf : decode, apply, encode, write OUT
+;;   phase 2 writing    -> RNone      : done
+;;   phase 5 done, 6 failed
+(module main
+  (import wasi.io   (capability stdout :deterministic false))
+  (import wasi.fs   (capability read-write "."))
+  (import wasi.proc (capability args :deterministic false))
+  (import pnm)
+  (import ops)
+
+  (type State (int, (list[string], string)))
+
+  (def-shell st-phase [s: State] -> int (first s))
+  (def-shell st-args [s: State] -> list[string] (first (second s)))
+  (def-shell st-msg [s: State] -> string (second (second s)))
+  (def-shell mk [phase: int args: list[string] msg: string] -> State
+    (pair phase (pair args msg)))
+
+  (def-shell arg [args: list[string] i: int] -> string
+    (unwrap-or (list-nth args i) ""))
+
+  (def-shell usage [] -> string
+    (string-concat-many
+      ["usage: image invert|grayscale|hflip|vflip IN OUT\n"
+       "       image threshold IN OUT T\n"
+       "       image crop IN OUT X0 Y0 CW CH\n"
+       "       image resize IN OUT DW DH\n"]))
+
+  ;; The number of arguments of an op, the op name included; 0 for an unknown op.
+  (def-shell op-argc [op: string] -> int
+    (if (or (= op "invert") (or (= op "grayscale") (or (= op "hflip") (= op "vflip")))) 3
+      (if (= op "threshold") 4
+        (if (= op "crop") 7
+          (if (= op "resize") 5 0)))))
+
+  ;; Decimal digits only (string-to-int alone also accepts a sign); -1 otherwise.
+  (def-shell nat-arg [args: list[string] i: int] -> int
+    (let [(tok (arg args i))]
+      (if (regex-match "^[0-9]+$" tok)
+          (unwrap-or (string-to-int tok) -1)
+          -1)))
+
+  ;; "" when the arguments are well formed, else the message.
+  (def-shell args-problem [args: list[string]] -> string
+    (let [(op (arg args 0)) (n (op-argc op))]
+      (if (= n 0)
+          (usage)
+          (if (not (= (list-length args) n))
+              (string-concat-many [op ": wrong number of arguments\n" (usage)])
+              (if (or (and (> n 3) (< (nat-arg args 3) 0))
+                      (or (and (> n 4) (< (nat-arg args 4) 0))
+                          (or (and (> n 5) (< (nat-arg args 5) 0))
+                              (and (> n 6) (< (nat-arg args 6) 0)))))
+                  (string-concat op ": numeric arguments must be non-negative integers\n")
+                  "")))))
+
+  ;; The message for a pnm sentinel.
+  (def-shell decode-problem [code: int] -> string
+    (if (= code -1) "not a binary PNM file (P5 or P6)"
+      (if (= code -2) "malformed PNM header"
+        (if (= code -3) "a header number has more than 9 digits"
+          (if (= code -4) "comments in the PNM header are not supported"
+            (if (= code -5) "the width or the height is 0"
+              (if (= code -6) "maxval must be 255 (8-bit samples)"
+                (if (= code -7) "width*height*channels is above the cap of 268435456 samples"
+                  (if (= code -8) "the payload size differs from width*height*channels"
+                    "cannot decode")))))))))
+
+  ;; The image as (w, (h, (c, samples))), or the message.
+  (def-shell decode [buf: bytes] -> Result[(int, (int, (int, bytes))), string]
+    (let [(he (pnm.header-end buf))]
+      (if (< he 0)
+          (err (decode-problem he))
+          (ok (pair (pnm.pnm-w buf) (pair (pnm.pnm-h buf) (pair (pnm.pnm-c buf) (pnm.payload buf))))))))
+
+  ;; Apply the op; the encoded output file, or the message.
+  (def-shell apply-op [args: list[string] w: int h: int c: int px: bytes] -> Result[bytes, string]
+    (let [(op (arg args 0))]
+      (if (= op "invert") (ok (pnm.encode (ops.invert px w h c) w h c))
+      (if (= op "hflip") (ok (pnm.encode (ops.hflip px w h c) w h c))
+      (if (= op "vflip") (ok (pnm.encode (ops.vflip px w h c) w h c))
+      (if (= op "grayscale")
+          (if (= c 3)
+              (ok (pnm.encode (ops.grayscale px w h c) w h 1))
+              (err "grayscale: the input must be an RGB (P6) image"))
+      (if (= op "threshold")
+          (let [(t (nat-arg args 3))]
+            (if (<= t 255)
+                (ok (pnm.encode (ops.threshold px w h c t) w h c))
+                (err "threshold: T must be in 0..255")))
+      (if (= op "crop")
+          (let [(x0 (nat-arg args 3)) (y0 (nat-arg args 4)) (cw (nat-arg args 5)) (ch (nat-arg args 6))]
+            (if (and (>= cw 1) (and (>= ch 1) (and (<= (+ x0 cw) w) (<= (+ y0 ch) h))))
+                (ok (pnm.encode (ops.crop px w h c x0 y0 cw ch) cw ch c))
+                (err (string-concat-many ["crop: the window " (int-to-string cw) "x" (int-to-string ch)
+                                          "+" (int-to-string x0) "+" (int-to-string y0)
+                                          " must be non-empty and lie inside the "
+                                          (int-to-string w) "x" (int-to-string h) " image"]))))
+          (let [(dw (nat-arg args 3)) (dh (nat-arg args 4))]
+            (if (and (>= dw 1) (and (>= dh 1) (<= (* (* dw dh) c) 268435456)))
+                (ok (pnm.encode (ops.resize px w h c dw dh) dw dh c))
+                (err "resize: DW and DH must be at least 1, and DW*DH*channels at most 268435456")))))))))))
+
+  ;; The file's bytes -> the output file's bytes, or the message.
+  (def-shell process [args: list[string] buf: bytes] -> Result[bytes, string]
+    (match (decode buf)
+      ((Error e) (err (string-concat-many [(arg args 1) ": " e])))
+      ((Success img)
+        (let [(w (first img)) (h (first (second img))) (c (first (second (second img))))
+              (px (second (second (second img))))]
+          (apply-op args w h c px)))))
+
+  (def-shell fail [args: list[string] msg: string] -> (State, Command)
+    (pair (mk 6 args msg) (wasi.io.stdout "")))
+
+  (def-shell step [s: State r: Response] -> (State, Command)
+    (let [(args (st-args s)) (ph (st-phase s))]
+      (match r
+        ((RList xs)
+          (let [(prob (args-problem xs))]
+            (if (not (= prob ""))
+                (fail xs prob)
+                (pair (mk 1 xs "") (wasi.fs.read-bytes (arg xs 1))))))
+        ((RBytes buf)
+          (match (process args buf)
+            ((Error e) (fail args (string-concat e "\n")))
+            ((Success out)
+              (pair (mk 2 args "") (wasi.fs.write-bytes (arg args 2) out)))))
+        ((RNone)
+          (if (= ph 2)
+              (pair (mk 5 args (string-concat-many [(arg args 0) " " (arg args 1) " -> " (arg args 2) "\n"]))
+                    (wasi.io.stdout ""))
+              (fail args "image: unexpected empty response\n")))
+        ((RErr e) (fail args (string-concat-many ["image: " e "\n"])))
+        ((RCode _) (fail args "image: unexpected status response\n"))
+        ((RText _) (fail args "image: unexpected text response\n")))))
+
+  (def-shell finished? [s: State] -> bool (>= (st-phase s) 5))
+
+  (def-shell exit-code [s: State] -> int
+    (if (= (st-phase s) 6) 1 0))
+
+  (def-shell report [s: State] -> Command
+    (if (= (st-phase s) 5)
+        (wasi.io.stdout (st-msg s))
+        (wasi.io.stderr (st-msg s))))
+
+  (def-main :mode cli
+    :init    (pair (mk 0 (list-empty) "") wasi.proc.args)
+    :step    step
+    :done?   finished?
+    :on-done report
+    :status  exit-code))

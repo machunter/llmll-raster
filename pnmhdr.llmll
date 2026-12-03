@@ -1,0 +1,104 @@
+;; IMAGE-LIB-1, level L1: byte-level PNM header scans (Part A, "Untrusted input").
+;; Bytes are ints 0..255. The per-byte kernels (is-digit, is-ws, acc-digit) have
+;; exact posts and are covered. The scan drivers (skip-ws, num-end, num-val) are
+;; def-shell, because they call the kernels of this module, and are
+;; shape-verified: their posts bound the result (F1).
+;; Rule 1, the digit cap: a header number has at most 9 digits. num-end looks at
+;; no more than 10 bytes and gives -1 at the tenth digit, so the work per number
+;; is bounded, and num-val folds at most 9 digits (its value is below 10^9).
+;; num-end and num-val are written out position by position, not recursive: a
+;; recursive scan of [buf pos] cannot state the cap in its post (the post of the
+;; call on pos+1 bounds the result by pos+10), and the plan's signatures have no
+;; counter parameter. skip-ws is recursive, with `decreases`.
+;; Contracts: CONTRACTS.md (normative).
+(module pnmhdr
+  (export is-digit is-ws acc-digit skip-ws num-end num-val)
+  (def is-digit [b: int] -> bool
+    (pre (and (>= b 0) (<= b 255)))
+    (post (= result (and (>= b 48) (<= b 57))))
+    (and (>= b 48) (<= b 57)))
+  (def is-ws [b: int] -> bool
+    (pre (and (>= b 0) (<= b 255)))
+    (post (= result (or (= b 32) (or (= b 9) (or (= b 10) (= b 13))))))
+    (or (= b 32) (or (= b 9) (or (= b 10) (= b 13)))))
+  (def acc-digit [acc: int b: int] -> int
+    (pre (and (>= acc 0) (and (< acc 100000000) (and (>= b 48) (<= b 57)))))
+    (post (= result (+ (* acc 10) (- b 48))))
+    (+ (* acc 10) (- b 48)))
+  ;; The first offset at or after pos that is not a whitespace byte (or the end).
+  (def-shell skip-ws [buf: bytes pos: int] -> int
+    (pre (and (>= pos 0) (<= pos (bytes-length buf))))
+    (post (and (>= result pos) (<= result (bytes-length buf))))
+    (decreases (- (bytes-length buf) pos))
+    (if (< pos (bytes-length buf))
+        (if (is-ws (bytes-get buf pos)) (skip-ws buf (+ pos 1)) pos)
+        pos))
+  ;; The end (exclusive) of the run of digits that starts at pos; -1 when pos is
+  ;; not a digit, or when the run reaches a tenth digit (the digit cap).
+  (def-shell num-end [buf: bytes pos: int] -> int
+    (pre (and (>= pos 0) (<= pos (bytes-length buf))))
+    (post (or (= result (- 0 1)) (and (> result pos) (and (<= result (+ pos 9)) (<= result (bytes-length buf))))))
+    (if (>= pos (bytes-length buf)) -1
+    (if (not (is-digit (bytes-get buf pos))) -1
+    (if (>= (+ pos 1) (bytes-length buf)) (+ pos 1)
+    (if (not (is-digit (bytes-get buf (+ pos 1)))) (+ pos 1)
+    (if (>= (+ pos 2) (bytes-length buf)) (+ pos 2)
+    (if (not (is-digit (bytes-get buf (+ pos 2)))) (+ pos 2)
+    (if (>= (+ pos 3) (bytes-length buf)) (+ pos 3)
+    (if (not (is-digit (bytes-get buf (+ pos 3)))) (+ pos 3)
+    (if (>= (+ pos 4) (bytes-length buf)) (+ pos 4)
+    (if (not (is-digit (bytes-get buf (+ pos 4)))) (+ pos 4)
+    (if (>= (+ pos 5) (bytes-length buf)) (+ pos 5)
+    (if (not (is-digit (bytes-get buf (+ pos 5)))) (+ pos 5)
+    (if (>= (+ pos 6) (bytes-length buf)) (+ pos 6)
+    (if (not (is-digit (bytes-get buf (+ pos 6)))) (+ pos 6)
+    (if (>= (+ pos 7) (bytes-length buf)) (+ pos 7)
+    (if (not (is-digit (bytes-get buf (+ pos 7)))) (+ pos 7)
+    (if (>= (+ pos 8) (bytes-length buf)) (+ pos 8)
+    (if (not (is-digit (bytes-get buf (+ pos 8)))) (+ pos 8)
+    (if (>= (+ pos 9) (bytes-length buf)) (+ pos 9)
+    (if (not (is-digit (bytes-get buf (+ pos 9)))) (+ pos 9)
+    ;; A tenth digit: the digit cap (rule 1).
+    -1)))))))))))))))))))))
+  ;; The decimal value of the bytes start .. end-1 (at most 9 digits); 0 when
+  ;; one of them is not a digit or lies outside buf.
+  (def-shell num-val [buf: bytes start: int end: int] -> int
+    (pre (and (< start end) (<= end (+ start 9))))
+    (post (and (>= result 0) (< result 1000000000)))
+    (if (or (< start 0) (> end (bytes-length buf))) 0
+      (let [(b0 (bytes-get buf start))]
+        (if (not (is-digit b0)) 0
+          (let [(v1 (acc-digit 0 b0))]
+            (if (>= (+ start 1) end) v1
+              (let [(b1 (bytes-get buf (+ start 1)))]
+                (if (not (is-digit b1)) 0
+                  (let [(v2 (acc-digit v1 b1))]
+                    (if (>= (+ start 2) end) v2
+                      (let [(b2 (bytes-get buf (+ start 2)))]
+                        (if (not (is-digit b2)) 0
+                          (let [(v3 (acc-digit v2 b2))]
+                            (if (>= (+ start 3) end) v3
+                              (let [(b3 (bytes-get buf (+ start 3)))]
+                                (if (not (is-digit b3)) 0
+                                  (let [(v4 (acc-digit v3 b3))]
+                                    (if (>= (+ start 4) end) v4
+                                      (let [(b4 (bytes-get buf (+ start 4)))]
+                                        (if (not (is-digit b4)) 0
+                                          (let [(v5 (acc-digit v4 b4))]
+                                            (if (>= (+ start 5) end) v5
+                                              (let [(b5 (bytes-get buf (+ start 5)))]
+                                                (if (not (is-digit b5)) 0
+                                                  (let [(v6 (acc-digit v5 b5))]
+                                                    (if (>= (+ start 6) end) v6
+                                                      (let [(b6 (bytes-get buf (+ start 6)))]
+                                                        (if (not (is-digit b6)) 0
+                                                          (let [(v7 (acc-digit v6 b6))]
+                                                            (if (>= (+ start 7) end) v7
+                                                              (let [(b7 (bytes-get buf (+ start 7)))]
+                                                                (if (not (is-digit b7)) 0
+                                                                  (let [(v8 (acc-digit v7 b7))]
+                                                                    (if (>= (+ start 8) end) v8
+                                                                      (let [(b8 (bytes-get buf (+ start 8)))]
+                                                                        (if (not (is-digit b8)) 0
+                                                                          (let [(v9 (acc-digit v8 b8))]
+                                                                            v9))))))))))))))))))))))))))))))))))))))

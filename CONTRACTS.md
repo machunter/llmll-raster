@@ -206,3 +206,100 @@ cannot call it (`core-membership-violation`), and step 4 stops BLOCKED for
 - pre: `(and (and (>= w 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* (* w h) c) 268435456) (= (bytes-length buf) (* (* w h) c)))))) (and (>= dw 1) (and (>= dh 1) (<= (* (* dw dh) c) 268435456))))`
 - post: `(= (bytes-length result) (* (* dw dh) c))`
 - sig: `[buf: bytes w: int h: int c: int dw: int dh: int] -> bytes`
+
+## pnmhdr
+
+Level L1. Byte-level PNM header scans (Part A, "Untrusted input"). Bytes are
+ints `0..255`. The per-byte kernels `is-digit`, `is-ws` and `acc-digit` have
+exact posts and are in the covered target. The scan drivers `skip-ws`,
+`num-end` and `num-val` are `def-shell` (they call the kernels of this
+module) and shape-verified (F1). `num-end` holds the digit cap (rule 1): it
+reads at most ten bytes and gives `-1` at a tenth digit.
+
+The plan gives no `pre` for `skip-ws` and `num-end`. Each takes
+`(and (>= pos 0) (<= pos (bytes-length buf)))`, without which its post cannot
+hold (a `pos` past the end has no result `>= pos` and `<= (bytes-length
+buf)`). `num-val` takes the plan's pre as written, and its body checks the
+buffer bounds and the digits itself (a non-digit gives 0).
+
+### is-digit
+- pre: `(and (>= b 0) (<= b 255))`
+- post: `(= result (and (>= b 48) (<= b 57)))`
+- sig: `[b: int] -> bool`
+
+### is-ws
+- pre: `(and (>= b 0) (<= b 255))`
+- post: `(= result (or (= b 32) (or (= b 9) (or (= b 10) (= b 13)))))`
+- sig: `[b: int] -> bool`
+
+### acc-digit
+- pre: `(and (>= acc 0) (and (< acc 100000000) (and (>= b 48) (<= b 57))))`
+- post: `(= result (+ (* acc 10) (- b 48)))`
+- sig: `[acc: int b: int] -> int`
+
+### skip-ws
+- pre: `(and (>= pos 0) (<= pos (bytes-length buf)))`
+- post: `(and (>= result pos) (<= result (bytes-length buf)))`
+- sig: `[buf: bytes pos: int] -> int`
+
+### num-end
+- pre: `(and (>= pos 0) (<= pos (bytes-length buf)))`
+- post: `(or (= result (- 0 1)) (and (> result pos) (and (<= result (+ pos 9)) (<= result (bytes-length buf)))))`
+- sig: `[buf: bytes pos: int] -> int`
+
+### num-val
+- pre: `(and (< start end) (<= end (+ start 9)))`
+- post: `(and (>= result 0) (< result 1000000000))`
+- sig: `[buf: bytes start: int end: int] -> int`
+
+## pnm
+
+Level L2. The PNM codec: P5 (`c = 1`) and P6 (`c = 3`), maxval 255. Every
+function is shape-verified (F1). A decode function returns a value or a
+negative sentinel: `-1` not P5 or P6, `-2` a malformed header, `-3` a number
+of ten or more digits, `-4` a comment, `-5` a width or height of 0, `-6` a
+maxval other than 255, `-7` `w·h·c` above the cap 2²⁸, `-8` `w·h·c` other
+than the payload size. `header-end` makes the size check (`-7`, `-8`) before
+it returns an offset, and `payload` slices only at an offset `header-end`
+returned (rules 2 and 3). `pnm-c`, `pnm-w`, `pnm-h` and `pnm-maxval` take no
+`pre` (the plan gives none), nor does `payload`.
+
+`encode` takes a `pre` the plan does not give: `w` and `h` in `1..999999999`.
+Its body writes each header number from its nine decimal digits with
+`bytes-make` and `bytes-concat`, because `int-to-string` is outside the
+verified fragment, so a tenth digit would be lost.
+
+### pnm-c
+- pre: none
+- post: `(or (< result 0) (>= result 1))`
+- sig: `[buf: bytes] -> int`
+
+### pnm-w
+- pre: none
+- post: `(or (< result 0) (>= result 1))`
+- sig: `[buf: bytes] -> int`
+
+### pnm-h
+- pre: none
+- post: `(or (< result 0) (>= result 1))`
+- sig: `[buf: bytes] -> int`
+
+### pnm-maxval
+- pre: none
+- post: `(or (< result 0) (>= result 1))`
+- sig: `[buf: bytes] -> int`
+
+### header-end
+- pre: none
+- post: `(or (< result 0) (and (>= result 1) (<= result (bytes-length buf))))`
+- sig: `[buf: bytes] -> int`
+
+### payload
+- pre: none
+- post: `(<= (bytes-length result) (bytes-length buf))`
+- sig: `[buf: bytes] -> bytes`
+
+### encode
+- pre: `(and (>= w 1) (and (<= w 999999999) (and (>= h 1) (<= h 999999999))))`
+- post: `(> (bytes-length result) (bytes-length buf))`
+- sig: `[buf: bytes w: int h: int c: int] -> bytes`

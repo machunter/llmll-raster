@@ -7,14 +7,19 @@
 #   ./build.sh --stage 3   the at generators (level L1)
 #   ./build.sh --stage 4   the whole-image operations (ops, level L2) and
 #                          their properties (props.llmll, llmll test)
-#   ./build.sh             every stage written so far
+#   ./build.sh --stage 5   the PNM codec (pnmhdr, level L1; pnm, level L2)
+#                          and the main shell; builds main and cross-checks
+#                          it against tools/ref.py on samples/ and on the
+#                          hostile headers (edge cases 1, 8 and 9)
+#   ./build.sh             every stage (the same as --stage 5)
 #
 # Order matters: `verify` on an importer needs each import's
 # <module>.llmll.verified.json from an earlier run, so modules verify one at
 # a time, leaf first. All verify output goes to work/ (scratch, ignored).
 #   level 0: px geom
-#   level 1: at-px at-flip at-crop at-resize at-blur
-#   level 2: ops
+#   level 1: at-px at-flip at-crop at-resize at-blur pnmhdr
+#   level 2: ops pnm
+#   shell:   main
 # The at generators are five modules so each verifies within the default
 # solver limits; no solver limit is raised here (plan amendment 2026-11-30),
 # except the modules listed in solver-limits.txt (at-resize only).
@@ -23,6 +28,9 @@
 # Every ops function states the length only, so ops is required
 # shape-verified. ops.blur is not in this release: a def cannot call the
 # unproved blur-at (step 4 BLOCKED for ops.blur only).
+# The pnmhdr kernels (is-digit, is-ws, acc-digit) are required covered; the
+# scan drivers and every pnm function are required shape-verified (F1); main
+# is the shell.
 set -e
 cd "$(dirname "$0")"
 LLMLL=${LLMLL_BIN:-${LLMLL:-$(cd ../../compiler && stack path --local-install-root)/bin/llmll}}
@@ -30,6 +38,7 @@ export LLMLL
 L0="px geom"
 L1="at-px at-flip at-crop at-resize at-blur"
 L2="ops"
+L5="pnmhdr pnm main"
 STAGE=all
 if [ "$1" = "--stage" ]; then
   STAGE=$2
@@ -37,12 +46,13 @@ fi
 case "$STAGE" in
   2) MODULES="$L0" ;;
   3) MODULES="$L0 $L1" ;;
-  4|all) MODULES="$L0 $L1 $L2" ;;
-  *) echo "build.sh: unknown stage $STAGE (stages so far: 2, 3, 4)" >&2; exit 2 ;;
+  4) MODULES="$L0 $L1 $L2" ;;
+  5|all) MODULES="$L0 $L1 $L2 $L5" ;;
+  *) echo "build.sh: unknown stage $STAGE (stages: 2, 3, 4, 5)" >&2; exit 2 ;;
 esac
 "$LLMLL" version
 # shellcheck disable=SC2086
-python3 -I tools/contracts.py $MODULES
+python3 -I tools/contracts.py $(echo "$MODULES" | sed 's/ main//')
 mkdir -p work
 rm -rf work/build
 mkdir work/build
@@ -55,7 +65,7 @@ for m in $MODULES; do
   ( cd work/build && /usr/bin/time -p "$LLMLL" $lim verify --trust-report --determinacy "$m.llmll" )
 done
 # shellcheck disable=SC2086
-python3 -I tools/classify.py --require-covered $(echo "$MODULES" | sed 's/ at-blur//; s/ ops//')
+python3 -I tools/classify.py --require-covered $(echo "$MODULES" | sed 's/ at-blur//; s/ ops//; s/ pnmhdr pnm main//')
 case " $MODULES " in
   *" at-blur "*) python3 -I tools/classify.py at-blur ;;
 esac
@@ -72,5 +82,38 @@ for r in rs:
     print("props:", r["status"], r["description"])
 bad = [r for r in rs if r["status"] != "PBTPassed"]
 sys.exit(1 if bad or not rs or d["failed"] else 0)' work/props.json
+    ;;
+esac
+case " $MODULES " in
+  *" main "*)
+    python3 -I tools/classify.py --json pnmhdr pnm main > work/classify-pnm.json
+    python3 -I -c 'import json, sys
+want = {"pnmhdr.is-digit": "covered", "pnmhdr.is-ws": "covered", "pnmhdr.acc-digit": "covered",
+        "pnmhdr.skip-ws": "shape-verified", "pnmhdr.num-end": "shape-verified",
+        "pnmhdr.num-val": "shape-verified"}
+for f in ("pnm-c", "pnm-w", "pnm-h", "pnm-maxval", "header-end", "payload", "encode"):
+    want["pnm." + f] = "shape-verified"
+rows = json.load(open(sys.argv[1]))
+got = {r["module"] + "." + r["function"]: r["class"] for r in rows}
+bad = 0
+for k, v in got.items():
+    print(k, v)
+    if k.startswith("main."):
+        bad += v != "shell"
+    else:
+        bad += want.get(k) != v
+missing = sorted(set(want) - set(got))
+print("classify: missing", missing) if missing else None
+sys.exit(1 if bad or missing or not any(k.startswith("main.") for k in got) else 0)' work/classify-pnm.json
+    echo "build: main"
+    rm -rf work/main-build
+    ( cd work/build && /usr/bin/time -p "$LLMLL" build main.llmll -o ../main-build )
+    EXE=$(cd work/main-build && stack path --local-install-root)/bin/main
+    echo "executable: $EXE"
+    rm -rf work/samples work/cross work/edge
+    python3 -I tools/ref.py samples work/samples
+    for f in samples/*; do cmp "$f" "work/samples/$(basename "$f")"; done
+    python3 -I tools/ref.py check "$EXE" samples work/cross
+    python3 -I tools/ref.py edgecheck "$EXE" work/edge
     ;;
 esac
