@@ -12,6 +12,13 @@
 #                          it against tools/ref.py on samples/ and on the
 #                          hostile headers (edge cases 1, 8 and 9)
 #   ./build.sh             every stage (the same as --stage 5)
+#   ./build.sh --mutants [ARGS]
+#                          the first 8 mutants of every covered function
+#                          and the refutation rate (tools/mutants.py ARGS;
+#                          --full runs every covered-function mutant,
+#                          --sample the fixed 40-mutant sample). Exits
+#                          1 when a mutant of a covered function verifies
+#                          and is not in EQUIVALENT.md (a soundness alarm).
 #
 # Order matters: `verify` on an importer needs each import's
 # <module>.llmll.verified.json from an earlier run, so modules verify one at
@@ -35,6 +42,11 @@ set -e
 cd "$(dirname "$0")"
 LLMLL=${LLMLL_BIN:-${LLMLL:-$(cd ../../compiler && stack path --local-install-root)/bin/llmll}}
 export LLMLL
+if [ "$1" = "--mutants" ]; then
+  shift
+  "$LLMLL" version
+  exec python3 -I tools/mutants.py "$@"
+fi
 L0="px geom"
 L1="at-px at-flip at-crop at-resize at-blur"
 L2="ops"
