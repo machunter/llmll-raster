@@ -1,0 +1,193 @@
+"""The image library's two CI ratchets (Part D of the image-library design).
+
+    python3 -I tools/ratchet.py [--dir DIR] [--work DIR] [--summary FILE]
+                                [--markdown FILE] [--modules MODULE ...]
+
+1. **Covered set.** Classifies every library module from the compiler, on
+   every run (tools/classify.py: `llmll --json verify --trust-report
+   --determinacy`, leaf first, in DIR/work/ratchet). COVERED.json is the
+   reviewed baseline the classes are compared with, never an input to the
+   classifier. The ratchet fails (exit 1) when:
+
+   * a function COVERED.json lists as `covered` is missing, or is not covered;
+   * a core function outside `ops` is not covered, unless F1 exempts it
+     (below). Listing it in COVERED.json with a non-covered class does not
+     exempt it; only the lists in this file do.
+
+   Every class that differs from COVERED.json is printed as the baseline
+   diff, failing or not. A function newly covered is printed as one to add.
+
+2. **Refutation rate.** Reads the summary `build.sh --mutants` wrote
+   (default DIR/work/mutants-summary.json) and compares it with RATE.json.
+   It fails (exit 1) when the summary's mode is not RATE.json's mode (the
+   default sample, plan amendment 2026-12-03 (b)), when the summary is of a
+   `--only` run (a subset, whatever its mode), or when the rate falls:
+   refuted / non-equivalent below RATE.json's, compared as fractions. The
+   outcome counts of both are printed, so a fall can be traced to
+   resource-limit stops (R6).
+
+F1 (user decision 2026-11-29) and the step-3 amendment (2026-11-30) exempt
+from the covered target: every function of `pnm`, the pnmhdr scan drivers
+and `blur-at`. `ops` is outside the target and `main` is the shell. A new
+function of `pnm` is exempt; a new function anywhere else outside `ops` must
+be covered, or listed here by a reviewed edit.
+
+A full run compares the classes with the whole of COVERED.json, so a covered
+function of a deleted or renamed module fails as missing. With `--modules`,
+only those modules are classified and compared, and the
+output says the check is partial. CI never passes it. Exit 2 on a tool
+error (a verify that gives no report, a missing or unreadable summary).
+The llmll binary comes from LLMLL_BIN, else LLMLL, else the stack build.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from fractions import Fraction
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import classify  # noqa: E402
+
+HERE = Path(__file__).resolve().parent.parent
+
+# Sources in DIR that are not library modules: the PBT properties of step 4.
+NOT_LIBRARY = {"props"}
+# Outside the covered target: ops (L2, shape-verified by design) and main (shell).
+OUTSIDE = {"ops", "main"}
+# F1 and the 2026-11-30 amendment: exempt from the covered target.
+F1_MODULES = {"pnm"}
+F1_FUNCTIONS = {"pnmhdr.skip-ws", "pnmhdr.num-end", "pnmhdr.num-val", "at-blur.blur-at"}
+
+
+def library_modules(src: Path) -> list[str]:
+    return sorted(p.name[: -len(".llmll")] for p in src.glob("*.llmll")
+                  if p.name[: -len(".llmll")] not in NOT_LIBRARY)
+
+
+def exempt(name: str) -> bool:
+    return name.split(".", 1)[0] in OUTSIDE | F1_MODULES or name in F1_FUNCTIONS
+
+
+def check_classes(measured: dict[str, str], baseline: dict[str, str],
+                  modules: set[str]) -> tuple[list[str], list[str]]:
+    """(failures, diff lines) of the covered-set ratchet over `modules`."""
+    fails, diff = [], []
+    base = {k: v for k, v in baseline.items() if k.split(".", 1)[0] in modules}
+    for name in sorted(set(base) | set(measured)):
+        was, now = base.get(name), measured.get(name)
+        if was != now:
+            diff.append(f"{name}: {was or '(not listed)'} -> {now or '(missing)'}")
+        if was == "covered" and now is None:
+            fails.append(f"{name}: covered in COVERED.json and missing from the library")
+        elif was == "covered" and now != "covered":
+            fails.append(f"{name}: covered in COVERED.json and now {now}")
+        elif now is not None and now != "covered" and not exempt(name):
+            # Listing a function in COVERED.json with a non-covered class does
+            # not exempt it: the only exemptions are OUTSIDE and F1 above.
+            fails.append(f"{name}: a new core function outside ops and not covered ({now})")
+        elif now == "covered" and was != "covered":
+            diff.append(f"{name}: newly covered; add it to COVERED.json")
+    return fails, diff
+
+
+def _counts(d: dict) -> str:
+    cols = ("refuted", "fallback", "resource-limit", "verified", "dropped")
+    return ", ".join(f"{d.get(c, 0)} {c}" for c in cols)
+
+
+def check_rate(summary: dict, rate: dict) -> tuple[list[str], list[str]]:
+    """(failures, info lines) of the refutation-rate ratchet."""
+    fails, info = [], []
+    got_r, got_n = summary["rate"]["refuted"], summary["rate"]["non_equivalent"]
+    want_r, want_n = rate["refuted"], rate["non_equivalent"]
+    info.append(f"rate: RATE.json {want_r}/{want_n} ({_counts(rate['covered'])}), mode {rate['mode']}")
+    info.append(f"rate: this run {got_r}/{got_n} ({_counts(summary.get('covered') or {})}),"
+                f" mode {summary.get('mode')}")
+    if summary.get("only") is not None:
+        fails.append(f"rate: the summary is of a --only run ({' '.join(summary['only'])}), not the default sample;"
+                     " run build.sh --mutants with no --only")
+        return fails, info
+    if summary.get("modules") or summary.get("disabled_operators"):
+        what = (f"modules {' '.join(summary['modules'])}" if summary.get("modules")
+                else f"operators {' '.join(map(str, summary['disabled_operators']))} disabled")
+        fails.append(f"rate: the summary is of a subset run ({what}), not the default sample;"
+                     " run build.sh --mutants with no arguments")
+        return fails, info
+    if summary.get("mode") != rate["mode"]:
+        fails.append(f"rate: the summary's mode is {summary.get('mode')!r}, RATE.json's is {rate['mode']!r};"
+                     " run build.sh --mutants with no mode argument")
+        return fails, info
+    if not got_n:
+        fails.append("rate: the run has no non-equivalent mutant")
+        return fails, info
+    got, want = Fraction(got_r, got_n), Fraction(want_r, want_n)
+    if got < want:
+        fails.append(f"rate: fell from {want_r}/{want_n} = {float(want):.4f} to {got_r}/{got_n} = {float(got):.4f}")
+    elif got > want:
+        info.append(f"rate: rose to {float(got):.4f}; RATE.json may be raised")
+    return fails, info
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--dir", type=Path, default=HERE)
+    ap.add_argument("--work", type=Path, default=None, help="default: DIR/work/ratchet")
+    ap.add_argument("--summary", type=Path, default=None, help="default: DIR/work/mutants-summary.json")
+    ap.add_argument("--markdown", type=Path, default=None, help="append a markdown report here")
+    ap.add_argument("--modules", nargs="+", default=None, help="a partial check of these modules only")
+    a = ap.parse_args(argv)
+    src = a.dir.resolve()
+    work = (a.work or a.dir / "work" / "ratchet").resolve()
+    summary_path = a.summary or a.dir / "work" / "mutants-summary.json"
+    try:
+        baseline = json.loads((src / "COVERED.json").read_text())["functions"]
+        rate = json.loads((src / "RATE.json").read_text())
+        summary = json.loads(Path(summary_path).read_text())
+        modules = a.modules or library_modules(src)
+        unknown = [m for m in modules if not (src / f"{m}.llmll").exists()]
+        if unknown:
+            raise ValueError(f"no such module: {' '.join(unknown)}")
+        rows = classify.classify(src, work, modules)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as e:
+        print(f"ratchet: {e}", file=sys.stderr)
+        return 2
+    measured = {f"{r['module']}.{r['function']}": r["class"] for r in rows}
+    # A full run compares with the whole baseline, so a module deleted or
+    # renamed cannot take its covered functions out of the comparison; only
+    # --modules narrows it.
+    scope = set(modules) if a.modules else set(modules) | {k.split(".", 1)[0] for k in baseline}
+    class_fails, diff = check_classes(measured, baseline, scope)
+    try:
+        rate_fails, info = check_rate(summary, rate)
+    except (KeyError, TypeError, ValueError, ZeroDivisionError) as e:
+        print(f"ratchet: unreadable rate summary or RATE.json: {e}", file=sys.stderr)
+        return 2
+    fails = class_fails + rate_fails
+    covered = sorted(k for k, v in measured.items() if v == "covered")
+    lines = []
+    if a.modules:
+        lines.append(f"ratchet: PARTIAL check of {' '.join(modules)} only")
+    lines.append(f"ratchet: {len(covered)} covered of {len(measured)} functions classified")
+    lines += [f"ratchet: COVERED.json diff: {d}" for d in diff] or ["ratchet: COVERED.json diff: none"]
+    lines += [f"ratchet: {i}" for i in info]
+    lines += [f"ratchet: FAIL {f}" for f in fails]
+    lines.append("ratchet: " + ("FAILED" if fails else "passed"))
+    print("\n".join(lines))
+    if a.markdown:
+        md = ["### IMAGE-LIB-1 ratchets", "", f"{len(covered)} covered of {len(measured)} functions.", "",
+              "COVERED.json diff (baseline -> this run):", "", "```"]
+        md += diff or ["none"]
+        md += ["```", ""] + [f"- {i}" for i in info] + [f"- **FAIL** {f}" for f in fails]
+        md.append("")
+        md.append("Result: " + ("**failed**" if fails else "passed"))
+        with open(a.markdown, "a") as f:
+            f.write("\n".join(md) + "\n")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

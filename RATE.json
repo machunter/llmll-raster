@@ -1,0 +1,23 @@
+{
+  "_doc": [
+    "IMAGE-LIB-1 step 7: the refutation-rate baseline of Part D, a reviewed file.",
+    "The sampled rate of `build.sh --mutants` (first 8 mutants per covered function, plan",
+    "amendment 2026-12-03 (b)) with its covered-function outcome counts. tools/ratchet.py fails",
+    "when a run of the same mode has refuted / non_equivalent below this. Resource-limit stops",
+    "count against the rate and move with machine load (R6); the counts trace a fall to them.",
+    "Measured 2026-12-04, llmll 0.43.0, z3 4.15.4, load about 6, 1388 s, 3 jobs. Step 6 measured",
+    "164/170 (3 resource-limit) and 161/167 (6) on the same tree; this run had 10."
+  ],
+  "mode": "first 8 per covered function",
+  "refuted": 156,
+  "non_equivalent": 167,
+  "equivalent": 8,
+  "rate": 0.9341,
+  "covered": {
+    "refuted": 156,
+    "fallback": 1,
+    "resource-limit": 10,
+    "verified": 8,
+    "dropped": 1
+  }
+}

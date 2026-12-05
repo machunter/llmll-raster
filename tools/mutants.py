@@ -644,7 +644,12 @@ def main(argv: list[str]) -> int:
     run_mode = "sample" if a.sample else ("full" if a.full else f"first {PER_FN} per covered function")
     print(f"mutants: wall time {wall} s, {len(results)} mutants, jobs {a.jobs}, mode {run_mode}")
     (work / "mutants-summary.json").write_text(json.dumps({**summary, "wall_s": wall, "mutants": len(results),
-                                                           "mode": run_mode}))
+                                                           "mode": run_mode,
+                                                           "only": sorted(only) if only is not None else None,
+                                                           # a run over named modules or with operators off is a
+                                                           # subset too; the rate ratchet refuses it (step 7 adversary A3-F1)
+                                                           "modules": sorted(a.modules) if a.modules else None,
+                                                           "disabled_operators": sorted(a.disable_operator) or None}))
     for r in alarms:
         print(f"mutants: SOUNDNESS ALARM: {r['id']} verified and not in EQUIVALENT.md: {r['source']}")
     return 1 if alarms else 0
