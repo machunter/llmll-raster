@@ -1,0 +1,15 @@
+;; IMAGE-LIB-1 step 2: an importer of examples/image/geom.llmll for the
+;; classifier's L cell. Its report also lists the geom.* entries; the
+;; classifier must class only `mirror` (exact post: covered) and
+;; `mirror-range` (range-only post: verified, not exact, shape-verified).
+(module geomuse
+  (import geom)
+  (export mirror mirror-range)
+  (def mirror [w: int x: int] -> int
+    (pre (and (>= w 1) (and (>= x 0) (< x w))))
+    (post (= result (- (- w 1) x)))
+    (geom.hflip-x w x))
+  (def mirror-range [w: int x: int] -> int
+    (pre (and (>= w 1) (and (>= x 0) (< x w))))
+    (post (and (>= result 0) (< result w)))
+    (geom.hflip-x w x)))

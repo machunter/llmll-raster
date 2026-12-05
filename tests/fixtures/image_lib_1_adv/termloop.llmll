@@ -1,0 +1,9 @@
+;; Adversary (IMAGE-LIB-1 step 2): a self-recursive def-shell with no
+;; decreases. Its post verifies and its effective level stays `verified`, but
+;; it is in termination_assumed_fns: classify.py must class it uncovered.
+(module termloop
+  (export lp)
+  (def-shell lp [n: int] -> int
+    (pre (>= n 0))
+    (post (= result 0))
+    (if (= n 0) 0 (lp n))))

@@ -1,0 +1,10 @@
+;; Adversary (IMAGE-LIB-1 step 2): u's own post verifies with fbdep.fb's post
+;; assumed, so post_level is verified but the trust meet makes the effective
+;; level `asserted`. classify.py must class it uncovered, not shape-verified.
+(module fbuse
+  (import fbdep)
+  (export u)
+  (def-shell u [x: int] -> int
+    (pre (>= x 0))
+    (post (>= result 0))
+    (fbdep.fb x)))

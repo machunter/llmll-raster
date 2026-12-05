@@ -1,0 +1,37 @@
+;; Soundness adversary, IMAGE-LIB-1 step 5: encode writes every width and
+;; height (1 to 9 digits) so that the decoder reads it back, and header-end
+;; accepts the result when the payload matches.
+(module pnmprops
+  (import pnm)
+  (def pow10 [k: int] -> int
+    (if (<= k 0) 1 (* 10 (pow10 (- k 1)))))
+  (check "encode writes a width of each digit count back" :subject encode
+    (for-all [d: int x: int]
+      (let [(k (mod (abs d) 9))
+            (lo (pow10 k))
+            (w (+ lo (mod (abs x) (* 9 lo))))
+            (f (pnm.encode (bytes-make 0 0) w 1 1))]
+        (= (pnm.pnm-w f) w))))
+  (check "encode writes a height of each digit count back" :subject encode
+    (for-all [d: int x: int]
+      (let [(k (mod (abs d) 9))
+            (lo (pow10 k))
+            (h (+ lo (mod (abs x) (* 9 lo))))
+            (f (pnm.encode (bytes-make 0 0) 1 h 3))]
+        (and (= (pnm.pnm-h f) h) (= (pnm.pnm-c f) 3)))))
+  (check "header-end accepts an encoded image" :subject header-end
+    (for-all [ws: int hs: int cs: int]
+      (let [(w (+ 1 (mod (abs ws) 40))) (h (+ 1 (mod (abs hs) 40)))
+            (c (if (= (mod (abs cs) 2) 0) 1 3))
+            (px (bytes-make (* (* w h) c) 200))
+            (f (pnm.encode px w h c))]
+        (and (= (pnm.header-end f) (- (bytes-length f) (bytes-length px)))
+             (= (bytes-to-list (pnm.payload f)) (bytes-to-list px))))))
+  ;; pnm-c's own -1 arm (main reaches pnm-c only after header-end, which
+  ;; refuses P4 and P7 first; this checks pnm-c alone).
+  (check "pnm-c refuses magics other than P5 and P6" :subject pnm-c
+    (for-all [k: int]
+      (let [(b (bytes-concat (bytes-from-string "P") (bytes-make 1 (+ 48 (mod (abs k) 10)))))
+            (c (pnm.pnm-c b))
+            (d (mod (abs k) 10))]
+        (if (= d 5) (= c 1) (if (= d 6) (= c 3) (= c -1)))))))

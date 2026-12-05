@@ -1,0 +1,8 @@
+;; Adversary (IMAGE-LIB-1 step 2): a function whose body falls back
+;; (int-to-string is outside the fragment); its post is assumed.
+(module fbdep
+  (export fb)
+  (def-shell fb [x: int] -> int
+    (pre (>= x 0))
+    (post (>= result 0))
+    (string-length (int-to-string x))))

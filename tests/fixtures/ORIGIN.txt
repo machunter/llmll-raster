@@ -1,0 +1,16 @@
+Origin of the fixtures in this directory. Each is a verbatim copy from the
+llmll repository (https://github.com/machunter/llmll), branch
+image-lib-1/step-1 at commit 9027c4f1.
+
+image_lib_1/geomuse.llmll      scripts/tests/fixtures/image_lib_1/geomuse.llmll
+image_lib_1/pnmprops.llmll     scripts/tests/fixtures/image_lib_1/pnmprops.llmll
+image_lib_1_adv/fbdep.llmll    scripts/tests/fixtures/image_lib_1_adv/fbdep.llmll
+image_lib_1_adv/fbuse.llmll    scripts/tests/fixtures/image_lib_1_adv/fbuse.llmll
+image_lib_1_adv/termloop.llmll scripts/tests/fixtures/image_lib_1_adv/termloop.llmll
+div_var_1/geom.llmll           scripts/tests/fixtures/div_var_1/geom.llmll
+                               (the DIV-VAR-1 geometry fixture; test L4 checks
+                               that geom.llmll keeps its six functions)
+
+The step-1 fixtures of IMAGE-LIB-1 (det.llmll, adv_*.llmll, adv3_*.llmll) and
+the cells that use them test the compiler's `verify --determinacy` and stay
+in the llmll repository.
