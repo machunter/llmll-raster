@@ -3,3 +3,4 @@ build/
 work/
 *.verified.json
 __pycache__/
+.DS_Store
