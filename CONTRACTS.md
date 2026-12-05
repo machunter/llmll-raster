@@ -1,8 +1,8 @@
 # IMAGE-LIB-1 contracts
 
 The contract of every library function, copied from the approved plan
-(IMAGE-LIB-1, "Contract plan") and from `docs/design/image-library-proposal.md`
-Rev 4b, Part A. These clauses are normative. A source clause may not be
+(IMAGE-LIB-1, "Contract plan") and from the design,
+[image-library-proposal.md](https://github.com/machunter/llmll/blob/main/docs/design/image-library-proposal.md) Rev 4b, Part A. These clauses are normative. A source clause may not be
 weakened, reordered or reworded to make it verify.
 
 `tools/contracts.py` checks every module that has a section here, through
@@ -48,7 +48,7 @@ Level L0. Point kernels on one 8-bit sample.
 ## geom
 
 Level L0. Index arithmetic. Each post is an equation plus a range (P7). The
-six functions shared with `scripts/tests/fixtures/div_var_1/geom.llmll` keep
+six functions shared with `tests/fixtures/div_var_1/geom.llmll` keep
 its clauses, except that `hflip-x` gains its range conjunct.
 
 ### offset

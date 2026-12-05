@@ -1,6 +1,46 @@
-# examples/image: an image library whose functions verify
+# llmll-raster
 
-IMAGE-LIB-1 (design: `docs/design/image-library-proposal.md` Rev 4b, Parts A
+An 8-bit raster image library written in [LLMLL](https://github.com/machunter/llmll).
+Its functions carry `pre`/`post` contracts that the LLMLL verifier proves
+(liquid-fixpoint and z3), and a coverage ratchet in CI keeps the set of
+verified functions, and the rate at which the verifier refutes mutants of
+them, from falling. It reads and writes binary PNM (P5, P6) through a small
+`image` command line.
+
+## Requirements
+
+- llmll v0.45.0 or later. The build uses `llmll verify --trust-report
+  --determinacy` (the `post_exact` key of the trust report), which v0.45.0
+  added. llmll publishes no binaries; build it from source with stack:
+
+      git clone --branch v0.45.0 https://github.com/machunter/llmll
+      cd llmll/compiler && stack build
+      echo "$(stack path --local-install-root)/bin/llmll"   # the LLMLL_BIN to use
+
+- liquid-fixpoint 0.9.6.3.7 (`fixpoint` on PATH) and z3.
+- stack (`build.sh` builds the `main` executable through `llmll build`).
+- Python 3.9 or later (CI uses 3.11), and pytest for the tests.
+
+## Build and test
+
+Point `LLMLL_BIN` at the llmll binary (else `LLMLL`, else `llmll` on PATH):
+
+    export LLMLL_BIN=/path/to/llmll
+    sh build.sh                      # verify, check contracts, classify, build main
+    python3 -m pytest tests/         # the test cells (about 40 min)
+    sh build.sh --mutants            # mutants of every covered function (10-25 min)
+    python3 -I tools/ratchet.py      # the coverage and refutation-rate ratchets;
+                                     # reads the summary --mutants wrote
+
+`.github/workflows/ci.yml` runs the same four commands.
+
+The library is IMAGE-LIB-1 of the llmll roadmap; it was developed in the llmll
+repository under `examples/image` and moved here with its history. The tests
+of the compiler feature it depends on (`verify --determinacy`) stay there.
+
+# The library
+
+IMAGE-LIB-1 (design: [image-library-proposal.md](https://github.com/machunter/llmll/blob/main/docs/design/image-library-proposal.md) Rev 4b, Parts A
 and D). An 8-bit raster is four arguments, `buf: bytes`, `w`, `h` and `c`
 (1 or 3 channels), with the raster invariant as a `pre`. The goal is the most
 functions `covered`: verified, with a post that fixes the result exactly.
@@ -47,8 +87,7 @@ the modules verify one at a time.
 
 It checks the contracts, verifies each module with `--trust-report
 --determinacy` in a scratch copy under `work/`, and classifies every
-function. It uses `LLMLL_BIN` (or `LLMLL`), else the stack build in
-`../../compiler`; the `llmll` on PATH may be stale.
+function. It uses `LLMLL_BIN` (or `LLMLL`), else `llmll` on PATH.
 
 The tools, each runnable alone:
 

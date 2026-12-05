@@ -1,6 +1,7 @@
 # Equivalent mutants of the image library
 
-IMAGE-LIB-1, Part D of `docs/design/image-library-proposal.md`. Each row is a
+IMAGE-LIB-1, Part D of
+[image-library-proposal.md](https://github.com/machunter/llmll/blob/main/docs/design/image-library-proposal.md). Each row is a
 mutant of a **covered** function (verified, with an exact post) that the
 verifier also verifies. Under a proved determinacy VC such a mutant computes
 the same result as the original on every input of the `pre` domain, or the
