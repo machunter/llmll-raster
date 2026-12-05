@@ -45,7 +45,7 @@ and D). An 8-bit raster is four arguments, `buf: bytes`, `w`, `h` and `c`
 (1 or 3 channels), with the raster invariant as a `pre`. The goal is the most
 functions `covered`: verified, with a post that fixes the result exactly.
 
-Status: the PNM release (F2: y4m is deferred to IMAGE-LIB-2). The modules:
+Status: the PNM release (F2: y4m is deferred to IMAGE-LIB-2; see [ROADMAP.md](ROADMAP.md)). The modules:
 
 | Level | Module | Contents |
 |---|---|---|
