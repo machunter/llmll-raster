@@ -6,7 +6,7 @@
 
 What it does, in order:
 
-1. Copies every `.llmll` of DIR (default: examples/image) into WORK/src
+1. Copies every `.llmll` of DIR (default: the repository root) into WORK/src
    (default: DIR/work), and classifies the modules with tools/classify.py
    (which verifies them leaf first, so every module has its sidecar).
 2. Parses each module with `llmll build M.llmll --emit -o WORK/emit`
@@ -73,8 +73,8 @@ Which mutants run (plan amendment 2026-12-03 (b)):
   the "count fallbacks as refuted" must-fail check needs.
 
 With `--list`, every generated mutant is printed (`<id> <operator> <body>`),
-with no selection by class, and nothing is verified. The llmll binary comes from LLMLL_BIN, else LLMLL, else the
-stack build in ../../compiler.
+with no selection by class, and nothing is verified. The llmll binary comes from LLMLL_BIN, else LLMLL, else
+`llmll` on PATH.
 """
 
 from __future__ import annotations

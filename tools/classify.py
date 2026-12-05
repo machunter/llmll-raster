@@ -4,7 +4,7 @@
                                  [--require-covered | --require-class CLASS]
                                  MODULE ...
 
-Copies every `.llmll` of DIR (default: examples/image) into a fresh work copy
+Copies every `.llmll` of DIR (default: the repository root) into a fresh work copy
 (default: DIR/work/classify), verifies the imports of each MODULE leaf first,
 then runs `llmll --json verify --trust-report --determinacy MODULE.llmll` and
 prints one line per function the module itself defines:
@@ -25,7 +25,7 @@ entries an importer's report also lists. With `--require-covered`, the exit
 code is 1 unless every function printed is covered; with `--require-class
 CLASS`, unless every function printed has that class (the `ops` functions,
 whose posts state the length only, are required `shape-verified`). The llmll binary comes
-from LLMLL_BIN, else LLMLL, else the stack build in ../../compiler.
+from LLMLL_BIN, else LLMLL, else `llmll` on PATH (exit 2 when there is none).
 """
 
 from __future__ import annotations
@@ -43,7 +43,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sexp  # noqa: E402
 
 HERE = Path(__file__).resolve().parent.parent
-REPO = HERE.parent.parent
 
 # The module table of Part A, with F2 (y4m deferred), and `at` split into five
 # modules (plan amendment 2026-11-30). A module not listed is core at an
@@ -62,9 +61,12 @@ def llmll_cmd() -> list[str]:
     for var in ("LLMLL_BIN", "LLMLL"):
         if os.environ.get(var):
             return shlex.split(os.environ[var])
-    root = subprocess.run(["stack", "path", "--local-install-root"], cwd=REPO / "compiler",
-                          capture_output=True, text=True, check=True).stdout.strip()
-    return [str(Path(root) / "bin" / "llmll")]
+    found = shutil.which("llmll")
+    if found:
+        return [found]
+    print("no llmll: set LLMLL_BIN (or LLMLL) to a built llmll (v0.45.0 or later), "
+          "or put llmll on PATH", file=sys.stderr)
+    sys.exit(2)
 
 
 def order(work: Path, modules: list[str]) -> list[str]:

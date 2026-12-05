@@ -37,7 +37,7 @@ function of a deleted or renamed module fails as missing. With `--modules`,
 only those modules are classified and compared, and the
 output says the check is partial. CI never passes it. Exit 2 on a tool
 error (a verify that gives no report, a missing or unreadable summary).
-The llmll binary comes from LLMLL_BIN, else LLMLL, else the stack build.
+The llmll binary comes from LLMLL_BIN, else LLMLL, else `llmll` on PATH.
 """
 
 from __future__ import annotations

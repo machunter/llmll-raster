@@ -32,8 +32,8 @@ renderer does not know: the check fails closed.
 
 Exit 0 when everything matches. Exit 1 with one line per mismatch, naming
 `<module>.<function>` and the clause. Exit 2 on a usage or read error. The
-llmll binary comes from LLMLL_BIN, else LLMLL, else the stack build in
-../../compiler.
+llmll binary comes from LLMLL_BIN, else LLMLL, else `llmll` on PATH (exit 2
+when there is none).
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -52,7 +53,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sexp  # noqa: E402
 
 HERE = Path(__file__).resolve().parent.parent
-REPO = HERE.parent.parent
 _CLAUSE = re.compile(r"^- (pre|post|type): (?:`(.*)`|(none))\s*$")
 _SIG = re.compile(r"^- sig: `(.+)`\s*$")
 TIMEOUT_S = 120
@@ -64,9 +64,12 @@ def llmll_cmd() -> list[str]:
     for var in ("LLMLL_BIN", "LLMLL"):
         if os.environ.get(var):
             return shlex.split(os.environ[var])
-    root = subprocess.run(["stack", "path", "--local-install-root"], cwd=REPO / "compiler",
-                          capture_output=True, text=True, check=True).stdout.strip()
-    return [str(Path(root) / "bin" / "llmll")]
+    found = shutil.which("llmll")
+    if found:
+        return [found]
+    print("no llmll: set LLMLL_BIN (or LLMLL) to a built llmll (v0.45.0 or later), "
+          "or put llmll on PATH", file=sys.stderr)
+    sys.exit(2)
 
 
 def read_contracts(path: Path) -> dict[str, dict]:

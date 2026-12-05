@@ -1,7 +1,8 @@
 #!/bin/sh
 # IMAGE-LIB-1: verify the image library leaf first, check its contracts
 # against CONTRACTS.md and classify every function (Part D of
-# docs/design/image-library-proposal.md).
+# the image-library design,
+# https://github.com/machunter/llmll/blob/main/docs/design/image-library-proposal.md).
 #
 #   ./build.sh --stage 2   px and geom (level L0)
 #   ./build.sh --stage 3   the at generators (level L1)
@@ -40,7 +41,13 @@
 # is the shell.
 set -e
 cd "$(dirname "$0")"
-LLMLL=${LLMLL_BIN:-${LLMLL:-$(cd ../../compiler && stack path --local-install-root)/bin/llmll}}
+# The llmll binary: LLMLL_BIN, else LLMLL, else `llmll` on PATH. It must be
+# v0.45.0 or later (`verify --determinacy`).
+LLMLL=${LLMLL_BIN:-${LLMLL:-$(command -v llmll || true)}}
+if [ -z "$LLMLL" ]; then
+  echo "build.sh: no llmll: set LLMLL_BIN (or LLMLL) to a built llmll (v0.45.0 or later), or put llmll on PATH" >&2
+  exit 2
+fi
 export LLMLL
 if [ "$1" = "--mutants" ]; then
   shift
