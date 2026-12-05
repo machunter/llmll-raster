@@ -1,0 +1,166 @@
+# The image library's gate: verify every module, run the test cells, run the
+# mutants of every covered function, and apply the coverage and
+# refutation-rate ratchets.
+#
+# Ported from the IMAGE-LIB-1 step of llmll's .github/workflows/version-gate.yml
+# (llmll commit 9027c4f1) and that workflow's setup steps for Stack,
+# liquid-fixpoint and z3. llmll publishes no release binaries, so this job
+# checks out llmll at LLMLL_TAG and builds it with Stack; the Stack cache is
+# keyed by the tag.
+#
+# What runs, all from the repository root:
+#   sh build.sh                    verify leaf first, contracts, classes, build
+#                                  and cross-check main
+#   python3 -m pytest tests/       every cell; none may skip, and the passed
+#                                  count is pinned below
+#   sh build.sh --mutants          the first 8 mutants of every covered
+#                                  function; exit 1 on an unlisted verified
+#                                  mutant (a soundness alarm)
+#   python3 -I tools/ratchet.py    fails when a function COVERED.json lists as
+#                                  covered is not, when a new core function
+#                                  outside ops is not covered (F1 exempts pnm,
+#                                  the pnmhdr scan drivers and blur-at), or when
+#                                  the sampled refutation rate falls below
+#                                  RATE.json's
+# The class diff against COVERED.json, and any change this push makes to
+# COVERED.json or RATE.json, go to the job summary. The outcomes were measured
+# on z3 4.15.4; this runner's apt z3 is 4.8.12 (design R6), and resource-limit
+# stops in the mutant run depend on machine load.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  # The llmll release this library is checked against. v0.45.0 added
+  # `verify --determinacy` (the trust report's `post_exact` key).
+  LLMLL_TAG: v0.45.0
+  # The liquid-fixpoint the job builds. It is in the cache key below as well as
+  # in the install step, so changing it cannot restore a binary built from the
+  # old pin.
+  LIQUID_FIXPOINT_VERSION: 0.9.6.3.7
+
+jobs:
+  image-library:
+    name: verify, tests, mutants and ratchets
+    # Pinned: a newer Ubuntu image changes the apt z3 the outcomes depend on.
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: raster
+    steps:
+      # This repository goes into raster/ and llmll into llmll/, side by side,
+      # so that the tests' copies of the repository root never include llmll.
+      - uses: actions/checkout@v4
+        with:
+          path: raster
+
+      - uses: actions/checkout@v4
+        with:
+          repository: machunter/llmll
+          ref: ${{ env.LLMLL_TAG }}
+          path: llmll
+
+      - name: Set up Haskell (Stack)
+        uses: haskell-actions/setup@v2
+        with:
+          enable-stack: true
+          stack-version: latest
+
+      # ~/.stack also holds the packages of the generated `main` project that
+      # build.sh builds through `llmll build`.
+      - name: Cache Stack global + llmll build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.stack
+            llmll/compiler/.stack-work
+          key: stack-${{ runner.os }}-llmll-${{ env.LLMLL_TAG }}
+          restore-keys: |
+            stack-${{ runner.os }}-llmll-
+
+      - name: Build llmll
+        working-directory: llmll/compiler
+        run: stack build llmll
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install pytest
+        run: pip install pytest
+
+      - name: Install z3 (fixpoint shells out to it)
+        run: |
+          which z3 || (sudo apt-get update && sudo apt-get install -y z3)
+          z3 --version
+
+      # A separate cache from the Stack one, keyed on the pin and llmll's
+      # fixpoint stack file: on an exact key hit actions/cache skips the save.
+      - name: Cache fixpoint binary
+        id: cache-fixpoint
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/bin/fixpoint
+          key: fixpoint-${{ runner.os }}-${{ env.LIQUID_FIXPOINT_VERSION }}-${{ hashFiles('llmll/scripts/fixpoint.stack.yaml') }}
+
+      # The recipe of llmll's version-gate.yml: scripts/fixpoint.stack.yaml
+      # pins the snapshot liquid-fixpoint builds against.
+      - name: Build liquid-fixpoint (fixpoint)
+        if: steps.cache-fixpoint.outputs.cache-hit != 'true'
+        working-directory: llmll
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          # ~/.stack is restored from cache, so its package index can predate
+          # the pinned release; without the update stack cannot find it.
+          stack update
+          stack --stack-yaml scripts/fixpoint.stack.yaml \
+            install "liquid-fixpoint-$LIQUID_FIXPOINT_VERSION" --local-bin-path "$HOME/.local/bin"
+
+      # GITHUB_PATH takes effect in later steps, not the one that writes it.
+      - name: Put fixpoint on PATH and assert the toolchain is complete
+        run: |
+          set -euo pipefail
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          test -x "$HOME/.local/bin/fixpoint" \
+            || { echo "fixpoint missing at $HOME/.local/bin/fixpoint"; exit 1; }
+
+      - name: Build the library (build.sh)
+        run: |
+          set -euo pipefail
+          LLMLL_BIN="$(cd ../llmll/compiler && stack path --local-install-root)/bin/llmll" sh build.sh
+
+      # No cell may skip: a skipped cell reports green by not running.
+      - name: Run the test cells (pytest)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd ../llmll/compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest tests/ -v -rs | tee "$RUNNER_TEMP/tests.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/tests.log"; then
+            echo "a cell skipped; LLMLL_BIN, Stack, fixpoint and z3 must be present here"; exit 1
+          fi
+          grep -q ' 214 passed' "$RUNNER_TEMP/tests.log" \
+            || { echo "tests: expected 214 passed cells"; exit 1; }
+
+      - name: Run the mutants and the ratchets
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd ../llmll/compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" sh build.sh --mutants
+          rc=0
+          LLMLL_BIN="$SUBJECT" python3 -I tools/ratchet.py --markdown "$GITHUB_STEP_SUMMARY" || rc=$?
+          if [ -n "$BASE" ] && git fetch --quiet --depth=1 origin "$BASE" 2>/dev/null; then
+            D="$(git diff --no-color FETCH_HEAD HEAD -- COVERED.json RATE.json)"
+            if [ -n "$D" ]; then
+              { echo; echo "COVERED.json / RATE.json changed against $BASE:"; echo; echo '```diff'; echo "$D"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          exit "$rc"
