@@ -1,0 +1,49 @@
+;; IMAGE-LIB-2, level L2: the Y4M codec, YUV4MPEG2 4:2:0, 8-bit samples.
+;; Decode is offsets and slices; every fault is a negative sentinel (CONTRACTS.md,
+;; section y4m); header-end makes the cap and size checks before it returns an
+;; offset (rules 2 and 3). The skeleton of the hole workflow: every body is a
+;; typed hole, filled by tools/holes.py from fills/y4m.sexp. Every function is
+;; def-shell and shape-verified (F1). Contracts: CONTRACTS.md (normative).
+(module y4m
+  (import y4m-hdr)
+  (export y4m-w y4m-h y4m-fn y4m-fd header-end frame-count frame-start frame luma dec frames-out encode)
+  (def-shell y4m-w [buf: bytes] -> int
+    (post (or (< result 0) (>= result 1)))
+    ?y4m-w-body)
+  (def-shell y4m-h [buf: bytes] -> int
+    (post (or (< result 0) (>= result 1)))
+    ?y4m-h-body)
+  (def-shell y4m-fn [buf: bytes] -> int
+    (post (or (< result 0) (>= result 1)))
+    ?y4m-fn-body)
+  (def-shell y4m-fd [buf: bytes] -> int
+    (post (or (< result 0) (>= result 1)))
+    ?y4m-fd-body)
+  (def-shell header-end [buf: bytes] -> int
+    (post (or (< result 0) (and (>= result 1) (<= result (bytes-length buf)))))
+    ?header-end-body)
+  (def-shell frame-count [buf: bytes] -> int
+    (post (or (< result 0) (<= result (bytes-length buf))))
+    ?frame-count-body)
+  (def-shell frame-start [buf: bytes k: int] -> int
+    (post (or (< result 0) (and (>= result 1) (<= result (bytes-length buf)))))
+    ?frame-start-body)
+  (def-shell frame [buf: bytes k: int] -> bytes
+    (post (<= (bytes-length result) (bytes-length buf)))
+    ?frame-body)
+  (def-shell luma [buf: bytes k: int] -> bytes
+    (post (<= (bytes-length result) (bytes-length buf)))
+    ?luma-body)
+  (def-shell dec [n: int] -> bytes
+    (pre (and (>= n 0) (<= n 999999999)))
+    (post (and (>= (bytes-length result) 1) (<= (bytes-length result) 9)))
+    ?dec-body)
+  (def-shell frames-out [buf: bytes fs: int pos: int] -> bytes
+    (pre (and (>= fs 1) (and (>= pos 0) (<= pos (bytes-length buf)))))
+    (post (>= (bytes-length result) (- (bytes-length buf) pos)))
+    (decreases (- (bytes-length buf) pos))
+    ?frames-out-body)
+  (def-shell encode [buf: bytes w: int h: int rn: int rd: int] -> bytes
+    (pre (and (and (>= w 1) (<= w 999999999)) (and (and (>= h 1) (<= h 999999999)) (and (and (>= rn 1) (<= rn 999999999)) (and (>= rd 1) (<= rd 999999999))))))
+    (post (> (bytes-length result) (bytes-length buf)))
+    ?encode-body))

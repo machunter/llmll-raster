@@ -92,6 +92,11 @@ def _image_copy(tmp: Path, *extra: Path) -> Path:
     shutil.copy(IMAGE / "solver-limits.txt", src / "solver-limits.txt")
     for f in extra:
         shutil.copy(f, src / f.name)
+    # IMAGE-LIB-2: the hole-workflow skeletons and fills (contracts.py reads a
+    # Y4M module from holed/ until its root module exists).
+    for d in ("holed", "fills"):
+        if (IMAGE / d).is_dir():
+            shutil.copytree(IMAGE / d, src / d)
     return src
 
 

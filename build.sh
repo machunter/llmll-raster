@@ -39,6 +39,13 @@
 # The pnmhdr kernels (is-digit, is-ws, acc-digit) are required covered; the
 # scan drivers and every pnm function are required shape-verified (F1); main
 # is the shell.
+# IMAGE-LIB-2: every stage first checks the hole-workflow skeletons of the
+# Y4M modules, before any verify:
+#   python3 -I tools/contracts.py --holed y4m-hdr y4m
+#                          holed/*.llmll match CONTRACTS.md
+#   python3 -I tools/holes.py check y4m-hdr y4m
+#                          every body of holed/ is one typed hole ?<fn>-body
+#                          of the declared return type
 set -e
 cd "$(dirname "$0")"
 # The llmll binary: LLMLL_BIN, else LLMLL, else `llmll` on PATH. It must be
@@ -72,6 +79,8 @@ esac
 "$LLMLL" version
 # shellcheck disable=SC2086
 python3 -I tools/contracts.py $(echo "$MODULES" | sed 's/ main//')
+python3 -I tools/contracts.py --holed y4m-hdr y4m
+python3 -I tools/holes.py check y4m-hdr y4m
 mkdir -p work
 rm -rf work/build
 mkdir work/build
