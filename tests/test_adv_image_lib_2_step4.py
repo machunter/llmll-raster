@@ -53,6 +53,14 @@ def _build(lib: Path, *args: str) -> subprocess.CompletedProcess:
                           timeout=3 * TIMEOUT_S)
 
 
+def _hdr_stage_only(lib: Path) -> None:
+    """Step 5 made --stage y4m build y4m-hdr and y4m. A cell that breaks a
+    y4m-hdr function y4m calls (or whose post y4m's proofs use) keeps
+    testing y4m-hdr's class gate alone: the copy's build.sh stages y4m-hdr
+    only, as it did when this cell was written."""
+    _edit(lib / "build.sh", 'L6="y4m-hdr y4m"\n', 'L6="y4m-hdr"\n')
+
+
 # ---------------------------------------------------------------------------
 # F1 (MEDIUM): build.sh's y4m-hdr class gate is tested on one reject branch
 # only (a kernel downgraded, H7). Its other three reject branches -- a
@@ -73,6 +81,7 @@ def test_adv4_class_gate_refuses_a_missing_y4m_hdr_function(tmp_path):
     c = (lib / "CONTRACTS.md").read_text()
     a = c.index("### field\n")
     (lib / "CONTRACTS.md").write_text(c[:a] + c[c.index("## y4m\n", a):])
+    _hdr_stage_only(lib)
     p = _build(lib, "--stage", "y4m")
     assert p.returncode == 1, p.stdout + p.stderr
     assert "classify: missing ['y4m-hdr.field']" in p.stdout, p.stdout
@@ -92,6 +101,7 @@ def test_adv4_class_gate_refuses_an_uncovered_y4m_hdr_driver(tmp_path):
     old = "- post: `(or (= result -1) (and (>= result i) (< result (bytes-length buf))))`"
     k = c.index(old, c.index("### find-lf\n"))
     (lib / "CONTRACTS.md").write_text(c[:k] + "- post: none" + c[k + len(old):])
+    _hdr_stage_only(lib)
     p = _build(lib, "--stage", "y4m")
     assert p.returncode == 1, p.stdout + p.stderr
     assert "classify: y4m-hdr.find-lf is uncovered, want shape-verified" in p.stdout, p.stdout
@@ -143,14 +153,15 @@ def _modules_of(tmp: Path, *args: str) -> dict[str, str]:
 def test_adv4_stage_selection(tmp_path):
     """Kills B4 (5|all without $L6) and B2 (--refill without its shift): the
     default build and --stage 5 verify y4m-hdr after pnm and before main;
-    --stage y4m and --refill --stage y4m verify y4m-hdr alone."""
+    --stage y4m and --refill --stage y4m verify y4m-hdr and y4m alone
+    (y4m from step 5)."""
     for i, args in enumerate([(), ("--stage", "5")]):
         mods = _modules_of(tmp_path / f"a{i}", *args)["MODULES"].split()
         assert "y4m-hdr" in mods and mods.index("pnm") < mods.index("y4m-hdr") < mods.index("main"), mods
     got = _modules_of(tmp_path / "y", "--stage", "y4m")
-    assert got["MODULES"].split() == ["y4m-hdr"] and got["REFILL"] == "", got
+    assert got["MODULES"].split() == ["y4m-hdr", "y4m"] and got["REFILL"] == "", got
     got = _modules_of(tmp_path / "r", "--refill", "--stage", "y4m")
-    assert got["MODULES"].split() == ["y4m-hdr"] and got["REFILL"] == "1", got
+    assert got["MODULES"].split() == ["y4m-hdr", "y4m"] and got["REFILL"] == "1", got
 
 
 # ---------------------------------------------------------------------------

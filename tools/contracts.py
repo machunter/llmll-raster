@@ -303,16 +303,25 @@ def split_contracts(src_dir: Path, mod: str) -> dict[str, dict]:
     `src_dir/fills/<mod>.sexp`, as canonical text."""
     out: dict[str, dict] = {}
     for fn, form in holes.spawn_forms(src_dir, mod).items():
-        params = [x for x in form[2:] if isinstance(x, sexp.Lst) and x.bracket]
-        if len(params) != 1:
+        # The parameter list is the one bracket list before `->`; the return
+        # type is the form after `->`, with a following `[n]` when sized
+        # (`bytes[9]` reads as the atom `bytes` and the list `[9]`).
+        items = list(form)
+        arrow = next((k for k, x in enumerate(items) if k >= 2 and x == "->"), None)
+        params = [x for x in items[2:arrow] if isinstance(x, sexp.Lst) and x.bracket]
+        if arrow is None or len(params) != 1:
             raise ValueError(f"fills/{mod}.sexp: {fn}: expected one parameter list")
-        i = list(form).index(params[0])
-        if len(form) < i + 3 or form[i + 1] != "->":
+        i = arrow - 1
+        if items[i] is not params[0] or len(form) < i + 3:
             raise ValueError(f"fills/{mod}.sexp: {fn}: no return type")
+        ret, rest = sexp.show(form[i + 2]), i + 3
+        if isinstance(form[i + 2], str) and len(form) > rest \
+                and isinstance(form[rest], sexp.Lst) and form[rest].bracket:
+            ret, rest = ret + sexp.show(form[rest]), rest + 1
         entry = {"pre": None, "post": None,
-                 "sig": f"{sexp.show(params[0])} -> {sexp.show(form[i + 2])}"}
+                 "sig": f"{sexp.show(params[0])} -> {ret}"}
         seen = set()
-        for part in form[i + 3:]:
+        for part in form[rest:]:
             if isinstance(part, sexp.Lst) and not part.bracket and part and part[0] in ("pre", "post"):
                 if part[0] in seen or len(part) != 2:
                     raise ValueError(f"fills/{mod}.sexp: {fn}: {part[0]} given twice or not one clause")

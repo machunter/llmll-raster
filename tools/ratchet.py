@@ -30,11 +30,14 @@ F1 (user decision 2026-11-29) and the step-3 amendment (2026-11-30) exempt
 from the covered target: every function of `pnm`, the pnmhdr scan drivers
 and `blur-at`. IMAGE-LIB-2 adds the seven y4m-hdr scan drivers (find-lf,
 magic-ok, marker-ok, find-param, num-end, num-val, field), by the same F1
-reasoning: an exact post would need a quantifier over the bytes they scan.
-A function split from a hole by the hole workflow (`tools/holes.py splits`,
+reasoning: an exact post would need a quantifier over the bytes they scan,
+and every function of `y4m` (the Y4M codec), by the F1 reasoning of `pnm`:
+an exact post of a decoder would also call an imported `def` in a post
+(POST-CALL-XMOD-1). `y4mprops` (the round-trip properties of y4m) is not a
+library module. A function split from a hole by the hole workflow (`tools/holes.py splits`,
 read from `fills/<module>.sexp` of the source directory) takes its parent's
 exemption: the split part of an F1 driver is F1 too. `ops` is outside the
-target and `main` is the shell. A new function of `pnm` is exempt; a new
+target and `main` is the shell. A new function of `pnm` or `y4m` is exempt; a new
 function anywhere else outside `ops` must be covered, or listed here by a
 reviewed edit.
 
@@ -61,12 +64,13 @@ import holes  # noqa: E402
 
 HERE = Path(__file__).resolve().parent.parent
 
-# Sources in DIR that are not library modules: the PBT properties of step 4.
-NOT_LIBRARY = {"props"}
+# Sources in DIR that are not library modules: the PBT properties of step 4
+# and, IMAGE-LIB-2, the y4m round-trip properties.
+NOT_LIBRARY = {"props", "y4mprops"}
 # Outside the covered target: ops (L2, shape-verified by design) and main (shell).
 OUTSIDE = {"ops", "main"}
 # F1 and the 2026-11-30 amendment: exempt from the covered target.
-F1_MODULES = {"pnm"}
+F1_MODULES = {"pnm", "y4m"}
 F1_FUNCTIONS = {"pnmhdr.skip-ws", "pnmhdr.num-end", "pnmhdr.num-val", "at-blur.blur-at",
                 # IMAGE-LIB-2: the y4m-hdr scan drivers (F1 reasoning).
                 "y4m-hdr.find-lf", "y4m-hdr.magic-ok", "y4m-hdr.marker-ok", "y4m-hdr.find-param",

@@ -1361,12 +1361,15 @@ def _image_copy_with_baselines(tmp: Path) -> Path:
 
 Y4M_HDR_KERNELS = ("is-digit", "acc-digit", "magic-byte", "marker-byte", "is-420", "frame-size")
 Y4M_HDR_DRIVERS = ("find-lf", "magic-ok", "marker-ok", "find-param", "num-end", "num-val", "field")
+Y4M_FUNCTIONS = ("y4m-w", "y4m-h", "y4m-fn", "y4m-fd", "header-end", "frame-count", "frame-start",
+                 "frame", "luma", "dec", "frames-out", "encode")
 
 
 def _pending_baseline() -> dict[str, tuple[str, ...]]:
     """IMAGE-LIB-2 (plan decision 4): the functions of the Y4M modules that
     exist, with the classes R1 accepts, while COVERED.json waits for the last
-    step. The 13 y4m-hdr functions have literal classes; a split function
+    step. The 13 y4m-hdr functions and the 12 y4m functions (all
+    shape-verified, F1) have literal classes; a split function
     (tools/holes.py splits) is covered or shape-verified. Step 7 lists them in
     COVERED.json and removes this function."""
     if not (IMAGE / "y4m-hdr.llmll").exists():
@@ -1376,6 +1379,9 @@ def _pending_baseline() -> dict[str, tuple[str, ...]]:
     out = {f"y4m-hdr.{f}": ("covered",) for f in Y4M_HDR_KERNELS}
     out.update({f"y4m-hdr.{f}": ("shape-verified",) for f in Y4M_HDR_DRIVERS})
     out.update({f"y4m-hdr.{f}": ("covered", "shape-verified") for f in holes.splits(IMAGE, "y4m-hdr")})
+    if (IMAGE / "y4m.llmll").exists():
+        out.update({f"y4m.{f}": ("shape-verified",) for f in Y4M_FUNCTIONS})
+        out.update({f"y4m.{f}": ("covered", "shape-verified") for f in holes.splits(IMAGE, "y4m")})
     return out
 
 

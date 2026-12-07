@@ -1124,7 +1124,7 @@ def test_h3_y4m_hdr_hole_log_and_briefs(tmp_path):
     def second_run(drop: bool):
         def change(d: Path) -> None:
             def edit(recs):
-                ap = [r for r in recs if r.get("phase") == "apply"]
+                ap = [r for r in recs if r.get("phase") == "apply" and r["module"] == "y4m-hdr"]
                 last = max(r["apply_run"] for r in ap)
                 new = [dict(r, apply_run=last + 1) for r in ap if r["apply_run"] == last]
                 return recs + (new[:-1] if drop else new)
@@ -1306,3 +1306,363 @@ def test_m1s_covered_split_functions_have_a_refuted_mutant(hdr_mutants):
     for name in sorted({f"{r['module']}.{r['function']}" for r in recs if r.get("class") == "covered"}
                        - {f"y4m-hdr.{f}" for f in HDR_KERNELS}):
         _mutants_of(recs, equiv, name)
+
+
+# ---------------------------------------------------------------------------
+# Step 5: y4m, filled hole by hole by the swarm, checked against the sentinel
+# table, against ffmpeg (valid streams) and by the y4mprops round trip. The
+# y4m-hdr and y4m modules are verified once (y4m_built); one `llmll test` run
+# serves the 22 sentinel cells (sentinel_results) and one the 6 ffmpeg cells
+# (ff_results).
+
+import sexp  # noqa: E402
+
+Y4M_DECODE = ("y4m-w", "y4m-h", "y4m-fn", "y4m-fd", "header-end", "frame-count", "frame-start", "frame", "luma")
+ALLOCATORS = {"bytes-make", "bytes-tabulate", "bytes-concat", "bytes-concat-many", "bytes-from-string",
+              "bytes-from-list"}
+Y4MPROPS = IMAGE / "y4mprops.llmll"
+Y7_OLD = "(= (y4m.frame-count f) n)"
+
+
+def _y4m_copy(d: Path) -> Path:
+    """CONTRACTS.md, holed/, fills/ and the root y4m-hdr.llmll and y4m.llmll in D."""
+    _hole_copy(d)
+    shutil.copy(IMAGE / "y4m.llmll", d / "y4m.llmll")
+    return d
+
+
+def _y4m_classes(tmp: Path) -> dict[str, str]:
+    p = _tool("classify.py", "--work", str(tmp / "classify"), "--json", "y4m-hdr", "y4m")
+    assert p.returncode == 0, p.stdout + p.stderr
+    return {f"{r['module']}.{r['function']}": r["class"] for r in json.loads(p.stdout)}
+
+
+@needs_solver
+def test_y1_y4m_classes(tmp_path):
+    """Y1. contracts.py y4m-hdr y4m matches the root modules, and classify
+    gives y4m-hdr its step-4 classes and every y4m function (and every split
+    function of either module) its class: y4m all shape-verified (F1)."""
+    c = _tool("contracts.py", "y4m-hdr", "y4m")
+    assert c.returncode == 0, c.stdout + c.stderr
+    got = _y4m_classes(tmp_path)
+    hsp, ysp = holes.splits(IMAGE, "y4m-hdr"), holes.splits(IMAGE, "y4m")
+    want = ({f"y4m-hdr.{f}" for f in HDR_KERNELS + HDR_DRIVERS + tuple(hsp)}
+            | {f"y4m.{f}" for f in Y4M_EXPORTS + tuple(ysp)})
+    assert set(got) == want, got
+    for f in HDR_KERNELS:
+        assert got[f"y4m-hdr.{f}"] == "covered", (f, got)
+    for f in HDR_DRIVERS:
+        assert got[f"y4m-hdr.{f}"] == "shape-verified", (f, got)
+    for f in Y4M_EXPORTS:
+        assert got[f"y4m.{f}"] == "shape-verified", (f, got)
+    for name in [f"y4m-hdr.{f}" for f in hsp] + [f"y4m.{f}" for f in ysp]:
+        assert got[name] in ("covered", "shape-verified"), (name, got)
+
+
+@needs_solver
+def test_y2_y4m_replays(tmp_path):
+    """Y2. `holes.py refill y4m-hdr y4m` replays holed/ and fills/ into both
+    root modules byte for byte; with one body of y4m.llmll changed in a copy
+    (y4m-w's W tag 87 made 88) it exits 1 naming y4m."""
+    ok = _holes(IMAGE, "refill", "y4m-hdr", "y4m", "--work", str(tmp_path / "w1"))
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "refill: y4m: y4m.llmll equals the replay" in ok.stdout
+    d = _y4m_copy(tmp_path / "lib")
+    text = (d / "y4m.llmll").read_text()
+    a = text.index("(def-shell y4m-w ")
+    k = text.index(" 87", text.index("(post", a))
+    assert k < text.index("(def-shell y4m-h "), "y4m-w's body has no 87"
+    (d / "y4m.llmll").write_text(text[:k] + " 88" + text[k + 3:])
+    bad = _holes(d, "refill", "y4m-hdr", "y4m", "--work", str(tmp_path / "w2"))
+    assert bad.returncode == 1, bad.stdout + bad.stderr
+    assert "refill y4m" in bad.stderr and "refill y4m-hdr" not in bad.stderr, bad.stderr
+
+
+def test_y3_y4m_hole_log_and_briefs(tmp_path):
+    """Y3. `holes.py audit y4m` passes on the repository, HOLES.md has a row
+    per y4m node, and the audit fails on copies: y4m-w's swarm records
+    removed (b), another root's accepted body (encode's) appended to a brief
+    after the checkout block (e3, A1), and a second apply run with one record
+    missing (a); the same second run complete passes."""
+    ok = _holes(IMAGE, "audit", "y4m")
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    nodes = [e["fn"] for e in holes._entries(IMAGE, "y4m")]
+    assert len(nodes) == 12 + len(holes.splits(IMAGE, "y4m"))
+    rows = [ln.split(" | ")[1] for ln in (IMAGE / "fills" / "HOLES.md").read_text().splitlines()
+            if ln.startswith("| y4m |")]
+    assert sorted(rows) == sorted(nodes)
+
+    def audit_of(name: str, change) -> subprocess.CompletedProcess:
+        d = _y4m_copy(tmp_path / name)
+        change(d)
+        return _holes(d, "audit", "y4m")
+
+    def drop_swarm(d: Path) -> None:
+        _edit_log(d, lambda recs: [r for r in recs if not (r.get("phase") == "swarm" and r["module"] == "y4m"
+                                                          and r["fn"] == "y4m-w")])
+
+    p = audit_of("no-swarm", drop_swarm)
+    assert p.returncode == 1 and p.stdout.startswith("audit: (b) y4m-w"), p.stdout
+
+    def leak(d: Path) -> None:
+        body = next(e["body"] for e in holes._entries(d, "y4m") if e["fn"] == "encode")
+        assert len(holes._ws(body)) >= 12, body
+        swarm = [r for r in _log(d / "fills" / "hole-log.jsonl")
+                 if r.get("phase") == "swarm" and r["module"] == "y4m" and r["fn"] == "y4m-w"]
+        brief = d / "fills" / "briefs" / "y4m" / f"{swarm[-1]['sandbox']}.txt"
+        brief.write_text(brief.read_text() + "\n" + body + "\n")
+
+    p = audit_of("leak", leak)
+    assert p.returncode == 1 and p.stdout.startswith("audit: (e3)"), p.stdout
+
+    def second_run(drop: bool):
+        def change(d: Path) -> None:
+            def edit(recs):
+                ap = [r for r in recs if r.get("phase") == "apply" and r["module"] == "y4m"]
+                last = max(r["apply_run"] for r in ap)
+                new = [dict(r, apply_run=last + 1) for r in ap if r["apply_run"] == last]
+                return recs + (new[:-1] if drop else new)
+            _edit_log(d, edit)
+        return change
+
+    p = audit_of("short-run", second_run(True))
+    assert p.returncode == 1 and p.stdout.startswith("audit: (a)"), p.stdout
+    p = audit_of("full-run", second_run(False))
+    assert p.returncode == 0, p.stdout + p.stderr
+
+
+@pytest.fixture(scope="module")
+def y4m_built(tmp_path_factory):
+    """y4m-hdr and y4m verified once, leaf first, with y4mprops.llmll beside
+    them; a cell copies the directory, sidecars included."""
+    d = tmp_path_factory.mktemp("y4m-built") / "base"
+    d.mkdir()
+    for m in ("y4m-hdr", "y4m"):
+        shutil.copy(IMAGE / f"{m}.llmll", d / f"{m}.llmll")
+        v = subprocess.run([*holes.llmll_cmd(), "verify", "--trust-report", f"{m}.llmll"], cwd=d,
+                           capture_output=True, text=True, timeout=2 * TIMEOUT_S)
+        assert v.returncode == 0, v.stdout + v.stderr
+    shutil.copy(Y4MPROPS, d / "y4mprops.llmll")
+    return d
+
+
+def _llmll_test(d: Path, name: str) -> dict:
+    p = subprocess.run([*holes.llmll_cmd(), "--json", "test", name], cwd=d, capture_output=True, text=True,
+                       timeout=2 * TIMEOUT_S)
+    return json.loads(p.stdout)
+
+
+@pytest.fixture(scope="module")
+def sentinel_results(tmp_path_factory, y4m_built):
+    """One rows file with every SENTINELS row, its checks written by
+    `y4mff.py checks` and run by one `llmll --json test` (no ffmpeg needed):
+    the results."""
+    t = tmp_path_factory.mktemp("sentinels")
+    src = shutil.copytree(y4m_built, t / "src")
+    rows = [{"name": n, "data": list(data), "checks": [[fn, args, v] for fn, args, v in checks]}
+            for n, data, checks, _ in SENTINELS]
+    (t / "rows.json").write_text(json.dumps(rows))
+    p = _tool("y4mff.py", "checks", str(t / "rows.json"), str(src / "y4mrows.llmll"))
+    assert p.returncode == 0, p.stdout + p.stderr
+    return _llmll_test(src, "y4mrows.llmll")["results"]
+
+
+@needs_solver
+@pytest.mark.parametrize("row", [r[0] for r in SENTINELS])
+def test_y4_sentinel_row(row, sentinel_results):
+    """Y4. Every check of the row (named "<row> <fn> [args]") is PBTPassed,
+    and there is one result per check of the row."""
+    checks = next(c for n, _, c, _ in SENTINELS if n == row)
+    mine = [r for r in sentinel_results if r["description"].startswith(row + " ")]
+    assert len(mine) == len(checks), (row, mine)
+    bad = [r for r in mine if r["status"] != "PBTPassed"]
+    assert not bad, bad
+
+
+@pytest.fixture(scope="module")
+def ff_results(tmp_path_factory, y4m_built):
+    """One `gen`, one `rows` and one `run --json` over the 6 ffmpeg cases:
+    {check name: status}."""
+    t = tmp_path_factory.mktemp("ff")
+    src = shutil.copytree(y4m_built, t / "src")
+    g = _tool("y4mff.py", "gen", str(t / "ff"))
+    assert g.returncode == 0, g.stdout + g.stderr
+    r = _tool("y4mff.py", "rows", str(t / "ff"), str(t / "rows.json"))
+    assert r.returncode == 0, r.stdout + r.stderr
+    p = subprocess.run(["python3", "-I", str(IMAGE_TOOLS / "y4mff.py"), "run", str(src), str(t / "rows.json"),
+                        "--json", str(t / "res.json")], capture_output=True, text=True, timeout=3 * TIMEOUT_S)
+    assert (t / "res.json").exists(), p.stdout + p.stderr
+    return json.loads((t / "res.json").read_text())
+
+
+@needs_solver
+@needs_ffmpeg
+@pytest.mark.parametrize("case", [c[0] for c in y4mff.FF_CASES])
+def test_y5_ffmpeg_decode(case, ff_results):
+    """Y5. The case's ffmpeg stream decodes as ffmpeg decodes it: every check
+    named "<case> ..." is PBTPassed (w, h, fn, fd and frame count against
+    ffprobe; frame and luma at each k against ffmpeg's yuv420p and Y plane),
+    5 + 2 * frames of them."""
+    frames = next(c[3] for c in y4mff.FF_CASES if c[0] == case)
+    mine = {k: v for k, v in ff_results.items() if k.startswith(case + " ")}
+    assert len(mine) == 5 + 2 * frames, mine
+    bad = {k: v for k, v in mine.items() if v != "PBTPassed"}
+    assert not bad, bad
+
+
+@needs_solver
+def test_y6_round_trip_properties(y4m_built, tmp_path):
+    """Y6. `llmll --json test y4mprops.llmll` in a copy of y4m_built: the
+    four round-trip properties, all PBTPassed."""
+    d = shutil.copytree(y4m_built, tmp_path / "y")
+    res = _llmll_test(d, "y4mprops.llmll")
+    rs = res["results"]
+    assert len(rs) == 4, rs
+    assert all(r["status"] == "PBTPassed" for r in rs), rs
+    assert not res.get("failed"), res
+
+
+@needs_solver
+def test_y7_a_wrong_property_fails(y4m_built, tmp_path):
+    """Y7. y4mprops with the frame count expected one higher: that property
+    is PBTFailed and the other three pass (the properties can fail)."""
+    d = shutil.copytree(y4m_built, tmp_path / "y")
+    text = Y4MPROPS.read_text()
+    assert text.count(Y7_OLD) == 1
+    (d / "y4mprops.llmll").write_text(text.replace(Y7_OLD, "(= (y4m.frame-count f) (+ n 1))"))
+    rs = _llmll_test(d, "y4mprops.llmll")["results"]
+    st = {r["description"]: r["status"] for r in rs}
+    assert st["encode then decode gives the header numbers back"] == "PBTFailed", rs
+    assert len(st) == 4 and sum(v == "PBTPassed" for v in st.values()) == 3, rs
+
+
+def _allocating(lib: Path) -> list[str]:
+    """Every y4m-hdr function, and every y4m decode function and split
+    function of one (followed to its root by holes.splits), whose form calls
+    an allocating builtin (rule 3)."""
+    bad = []
+    for mod in ("y4m-hdr", "y4m"):
+        forms = sexp.parse((lib / f"{mod}.llmll").read_text())
+        m = next(f for f in forms if isinstance(f, sexp.Lst) and f and f[0] == "module")
+        sp = holes.splits(lib, mod)
+
+        def root(fn: str) -> str:
+            while fn in sp:
+                fn = sp[fn][0]
+            return fn
+
+        for f in list(m[2:]) + [x for x in forms if x is not m]:
+            if isinstance(f, sexp.Lst) and f and f[0] in ("def", "def-shell"):
+                if (mod == "y4m-hdr" or root(f[1]) in Y4M_DECODE) and sexp.tokens(sexp.Lst(f[2:])) & ALLOCATORS:
+                    bad.append(f"{mod}.{f[1]}")
+    return sorted(bad)
+
+
+def _close(text: str, k: int) -> int:
+    """The index just after the form that opens at text[k]."""
+    depth = 0
+    for i in range(k, len(text)):
+        depth += {"(": 1, ")": -1}.get(text[i], 0)
+        if depth == 0:
+            return i + 1
+    raise ValueError("unbalanced")
+
+
+def test_y8_decode_never_allocates(tmp_path):
+    """Y8. No decode function of y4m (nor a split function of one) and no
+    y4m-hdr function calls bytes-make, bytes-tabulate, bytes-concat,
+    bytes-concat-many, bytes-from-string or bytes-from-list; with luma's
+    slice wrapped in (bytes-concat (bytes-slice buf 0 0) ...) in a copy, the
+    check names y4m.luma."""
+    assert _allocating(IMAGE) == []
+    d = _y4m_copy(tmp_path / "lib")
+    text = (d / "y4m.llmll").read_text()
+    a = text.index("(def-shell luma ")
+    k = text.index("(bytes-slice ", text.index("(post", a))
+    assert k < _close(text, a), "luma's body has no bytes-slice"
+    e = _close(text, k)
+    (d / "y4m.llmll").write_text(text[:k] + "(bytes-concat (bytes-slice buf 0 0) " + text[k:e] + ")" + text[e:])
+    assert _allocating(d) == ["y4m.luma"]
+
+
+def test_y9_ratchet_exempts_y4m(tmp_path):
+    """Y9. ratchet.exempt is true for y4m.header-end and y4m.encode (F1, the
+    whole module); y4mprops is not a library module; a y4m function measured
+    shape-verified passes check_classes, and y4mprops' helpers are never
+    classified as library functions."""
+    assert ratchet.exempt("y4m.header-end")
+    assert ratchet.exempt("y4m.encode")
+    assert "y4mprops" in ratchet.NOT_LIBRARY
+    libs = ratchet.library_modules(IMAGE)
+    assert "y4m" in libs and "y4mprops" not in libs and "props" not in libs
+    fails, _ = ratchet.check_classes({"y4m.encode": "shape-verified", "y4m.header-end": "shape-verified"},
+                                     {}, {"y4m"})
+    assert fails == [], fails
+    fails, _ = ratchet.check_classes({"y4mprops.fill-at": "covered", "y4mprops.size": "uncovered"}, {},
+                                     {"y4mprops"})
+    assert any(f.startswith("y4mprops.size:") for f in fails), fails
+
+
+@needs_solver
+def test_y10_apply_requires_proof(tmp_path):
+    """Y10. A copy whose fills/y4m.sexp gives dec the refuting body
+    (bytes-make 10 48): `holes.py apply y4m` exits 1 with PatchNotProved
+    (apply patches with --require-proof)."""
+    d = _y4m_copy(tmp_path / "lib")
+    f = d / "fills" / "y4m.sexp"
+    lines = f.read_text().splitlines()
+    # dec may have been refined: its record, and those of its split
+    # functions, run up to the next skeleton hole's record.
+    k = next(i for i, x in enumerate(lines) if x.split(" ")[:2] == [";;", "?dec-body"])
+    split = set(holes.splits(d, "y4m"))
+    e = next(i for i in range(k + 1, len(lines))
+             if lines[i].startswith(";; ?") and lines[i].split(" ")[1][1:-len("-body")] not in split)
+    f.write_text("\n".join(lines[:k] + [";; ?dec-body", "(bytes-make 10 48)"] + lines[e:]) + "\n")
+    p = _holes(d, "apply", "y4m", str(tmp_path / "W"))
+    assert p.returncode == 1, p.stdout + p.stderr
+    assert "PatchNotProved" in p.stdout + p.stderr, p.stdout + p.stderr
+
+
+Y11_STUB = 'import sys\nopen({log!r}, "a").write(" ".join(sys.argv[1:]) + "\\n")\nsys.exit({code})\n'
+
+
+@needs_solver
+@needs_ffmpeg
+def test_y11_build_sh_runs_props_and_ffmpeg(tmp_path):
+    """Y11. `build.sh --stage y4m` runs the y4mprops round trip and the
+    ffmpeg decode check: in a copy where tools/y4mff.py is a stub that logs
+    its argv and exits 0, the build exits 0, the stub was called with
+    `decode`, and the output has the 4 props lines; with the stub exiting 1
+    the build fails."""
+    lib = _repo_copy(tmp_path / "image")
+    log = tmp_path / "argv.log"
+    (lib / "tools" / "y4mff.py").write_text(Y11_STUB.format(log=str(log), code=0))
+    ok = _build(lib, "--stage", "y4m")
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert any(ln.startswith("decode ") for ln in log.read_text().splitlines()), log.read_text()
+    props = [ln for ln in ok.stdout.splitlines() if ln.startswith("props: ")]
+    assert len(props) == 4 and all(ln.startswith("props: PBTPassed ") for ln in props), ok.stdout
+    (lib / "tools" / "y4mff.py").write_text(Y11_STUB.format(log=str(log), code=1))
+    bad = _build(lib, "--stage", "y4m")
+    assert bad.returncode != 0, bad.stdout + bad.stderr
+
+
+def test_y12_contracts_read_a_sized_split_return(tmp_path):
+    """Y12 (amendment A9). contracts.split_contracts reads a split whose
+    return type is sized: in fills/y4m.sexp, `dec-digits9 [n: int] ->
+    bytes[9]` gives the sig `[n: int] -> bytes[9]` (the `[9]` is the return
+    type's size, not a second parameter list) and keeps its pre and post.
+    A form with a second bracket list before `->` is still refused."""
+    import contracts  # tools/ is on sys.path (step 2 section)
+    d = tmp_path / "lib"
+    (d / "fills").mkdir(parents=True)
+    shutil.copy(IMAGE / "fills" / "y4m.sexp", d / "fills" / "y4m.sexp")
+    got = contracts.split_contracts(d, "y4m")
+    for fn in ("dec-digits9", "dec-zero9"):
+        assert got[fn]["sig"] == "[n: int] -> bytes[9]", got[fn]
+        assert got[fn]["pre"] == "(and (>= n 0) (<= n 999999999))", got[fn]
+        assert got[fn]["post"] == "(= (bytes-length result) 9)", got[fn]
+    _edit(d / "fills" / "y4m.sexp", "(def-shell dec-zero9 [n: int] -> bytes[9]",
+          "(def-shell dec-zero9 [n: int] [m: int] -> bytes[9]")
+    with pytest.raises(ValueError, match="dec-zero9: expected one parameter list"):
+        contracts.split_contracts(d, "y4m")

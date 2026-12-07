@@ -1,0 +1,52 @@
+;; IMAGE-LIB-2: round-trip properties of the y4m codec, run by `llmll test`
+;; (build.sh when y4m is built; tests Y6 and Y7). encode writes a stream and
+;; the decode functions of y4m read it back: the header numbers, every frame
+;; and its Y plane, the header length, and a width of each digit count. The
+;; posts of encode, frames-out and dec bound a length only (CONTRACTS.md,
+;; section y4m); these checks state the round trip as tested evidence. Each
+;; stream is small: w and h in 1..9, 0 to 3 frames. Not a library module
+;; (tools/ratchet.py NOT_LIBRARY).
+(module y4mprops
+  (import y4m)
+  (import y4m-hdr)
+  ;; Byte i of a test payload: a fixed pattern shifted by the seed.
+  (def fill-at [s: int i: int] -> int
+    (post (and (>= result 0) (<= result 255)))
+    (mod (+ (* i 37) (abs s)) 256))
+  ;; A width or height in 1..9.
+  (def size [k: int] -> int
+    (post (and (>= result 1) (<= result 9)))
+    (+ 1 (mod (abs k) 9)))
+  (check "encode then decode gives the header numbers back" :subject encode
+    (for-all [ws: int hs: int ns: int a: int b: int s: int]
+      (let [(w (size ws)) (h (size hs)) (n (mod (abs ns) 4))
+            (rn (+ 1 (mod (abs a) 999999999))) (rd (+ 1 (mod (abs b) 999999999)))
+            (px (bytes-tabulate (* n (y4m-hdr.frame-size w h)) fill-at s))
+            (f (y4m.encode px w h rn rd))]
+        (and (= (y4m.y4m-w f) w)
+             (and (= (y4m.y4m-h f) h)
+                  (and (= (y4m.y4m-fn f) rn)
+                       (and (= (y4m.y4m-fd f) rd) (= (y4m.frame-count f) n))))))))
+  (check "every frame comes back" :subject frame
+    (for-all [ws: int hs: int ns: int s: int]
+      (let [(w (size ws)) (h (size hs)) (n (+ 1 (mod (abs ns) 3))) (k (mod (abs s) n))
+            (fs (y4m-hdr.frame-size w h))
+            (px (bytes-tabulate (* n fs) fill-at s))
+            (f (y4m.encode px w h 30000 1001))
+            (one (bytes-slice px (* k fs) (* (+ k 1) fs)))]
+        (and (= (bytes-to-list (y4m.frame f k)) (bytes-to-list one))
+             (= (bytes-to-list (y4m.luma f k)) (bytes-to-list (bytes-slice one 0 (* w h))))))))
+  (check "header-end is the header length" :subject header-end
+    (for-all [ws: int hs: int ns: int s: int]
+      (let [(w (size ws)) (h (size hs)) (n (mod (abs ns) 4))
+            (fs (y4m-hdr.frame-size w h))
+            (px (bytes-tabulate (* n fs) fill-at s))
+            (f (y4m.encode px w h 25 1))]
+        (= (y4m.header-end f) (- (bytes-length f) (* n (+ fs 6)))))))
+  (check "numbers of each digit count come back" :subject dec
+    (for-all [d: int x: int]
+      (let [(k (mod (abs d) 9))
+            (lo (list-fold (range 0 k) 1 (fn [p: int j: int] (* p 10))))
+            (w (+ lo (mod (abs x) (* 9 lo))))
+            (f (y4m.encode (bytes-make 0 0) w 1 1 1))]
+        (= (y4m.y4m-w f) w)))))
