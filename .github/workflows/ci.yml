@@ -22,6 +22,7 @@
 #                                  the pnmhdr scan drivers and blur-at), or when
 #                                  the sampled refutation rate falls below
 #                                  RATE.json's
+# ffmpeg and ffprobe judge the Y4M streams (tools/y4mff.py); F1 fails in CI without them.
 # The class diff against COVERED.json, and any change this push makes to
 # COVERED.json or RATE.json, go to the job summary. The outcomes were measured
 # on z3 4.15.4; this runner's apt z3 is 4.8.12 (design R6), and resource-limit
@@ -99,6 +100,11 @@ jobs:
         run: |
           which z3 || (sudo apt-get update && sudo apt-get install -y z3)
           z3 --version
+
+      - name: Install ffmpeg (the Y4M oracle)
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          ffmpeg -version | head -1
 
       # A separate cache from the Stack one, keyed on the pin and llmll's
       # fixpoint stack file: on an exact key hit actions/cache skips the save.

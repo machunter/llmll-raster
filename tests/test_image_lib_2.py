@@ -7,6 +7,10 @@ Design: https://github.com/machunter/llmll/blob/main/docs/design/image-library-p
   the shape checks of build.sh; from S4 on, the hole driver (sandboxes,
   patch, refine, the log, the briefs, the audit, the replay), proved end to
   end on the toy module of tests/fixtures/image_lib_2/toy/.
+* F cells: the ffmpeg harness (tools/y4mff.py: ffmpeg is the oracle for valid
+  streams), the stub of the image executable's Y4M commands
+  (tests/fixtures/image_lib_2/ffstub.py), the header-level SENTINELS table
+  and the CI check that ffmpeg is installed.
 
 Every cell works in its own temporary folder: no sidecar, `work/` or
 `.ast.json` lands in the repository. A cell that runs llmll needs a built
@@ -19,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -755,3 +760,250 @@ def test_s13_no_machine_paths_in_committed_hole_files(tmp_path):
     f.write_text("read /Users/a/b\n")
     assert machine_path_files(tmp_path) == [f]
     assert holes.scrub(f"{IMAGE}/work/swarm/a", IMAGE) == "$REPO/work/swarm/a"
+
+
+# ---------------------------------------------------------------------------
+# Step 3: the ffmpeg harness (tools/y4mff.py), the sentinel table and ffmpeg
+# in CI. ffmpeg is the oracle for valid streams; the header-level cases it
+# cannot judge are the fixed rows of SENTINELS, each citing its CONTRACTS.md
+# clause.
+
+import y4mff  # noqa: E402
+
+FIXTURES_2 = Path(__file__).resolve().parent / "fixtures" / "image_lib_2"
+FFSTUB = FIXTURES_2 / "ffstub.py"
+C420P10 = FIXTURES_2 / "c420p10-2x2-2frames.y4m"
+
+
+def P(n: int) -> bytes:
+    return bytes(range(n))
+
+
+# (name, input bytes, [(function, extra args, exact value)], the CONTRACTS.md
+# clause the row follows from). T22 is step 1's finding (the -7 clause for
+# ffmpeg's 10-bit C420p10, measured on a real ffmpeg stream).
+SENTINELS = [
+    ("T01 bad-magic", b"YUV4MPEG3 W2 H2 F1:1\n",
+     [("y4m-w", [], -1), ("header-end", [], -1)],
+     "`-1` not a YUV4MPEG2 stream"),
+    ("T02 no-lf", b"YUV4MPEG2 W2 H2 F1:1",
+     [("y4m-w", [], -2), ("header-end", [], -2)],
+     "`-2` a malformed header (no LF;"),
+    ("T03 width-not-a-number", b"YUV4MPEG2 W2x H2 F1:1\n",
+     [("y4m-w", [], -2), ("y4m-h", [], 2), ("y4m-fn", [], 1), ("header-end", [], -2)],
+     "or followed by a byte other than a space or the LF"),
+    ("T04 ten-digit-width", b"YUV4MPEG2 W1234567890 H2 F1:1\n",
+     [("y4m-w", [], -3), ("header-end", [], -3)],
+     "`-3` a `W` or `H` value of ten or more digits"),
+    ("T05 ten-digit-height", b"YUV4MPEG2 W2 H0000000001 F1:1\n",
+     [("y4m-w", [], 2), ("y4m-h", [], -3)],
+     "`-3` a `W` or `H` value of ten or more digits"),
+    ("T06 nine-digit-width", b"YUV4MPEG2 W000000002 H1 F1:1\n" + b"FRAME\n" + P(4),
+     [("y4m-w", [], 2), ("header-end", [], 29), ("frame-count", [], 1), ("frame-start", [0], 35)],
+     "at most 9 digits in all"),
+    ("T07 no-width", b"YUV4MPEG2 H2 F1:1\n",
+     [("y4m-w", [], -4), ("header-end", [], -4)],
+     "`-4` no `W` or no `H`"),
+    ("T08 width-0", b"YUV4MPEG2 W0 H2 F1:1\n",
+     [("y4m-w", [], -5), ("header-end", [], -5)],
+     "`-5` a width or height of 0"),
+    ("T09 no-rate", b"YUV4MPEG2 W2 H2\n",
+     [("y4m-fn", [], -6), ("header-end", [], -6)],
+     "`-6` no `F`"),
+    ("T10 rate-no-colon", b"YUV4MPEG2 W2 H2 F30\n",
+     [("y4m-fn", [], -6), ("y4m-fd", [], -6)],
+     "an `F` that is not `<n>:<d>`"),
+    ("T11 rate-zero-den", b"YUV4MPEG2 W2 H2 F30:0\n",
+     [("y4m-fn", [], 30), ("y4m-fd", [], -6)],
+     "with `n`, `d` in `1..999999999`"),
+    ("T12 c444", b"YUV4MPEG2 W2 H2 F1:1 C444\n",
+     [("header-end", [], -7)],
+     "`-7` a `C` value that does not start with `420`"),
+    ("T13 c42-short", b"YUV4MPEG2 W2 H2 F1:1 C42\n",
+     [("header-end", [], -7)],
+     "`-7` a `C` value that does not start with `420`"),
+    ("T14 above-cap", b"YUV4MPEG2 W16384 H16384 F1:1\n",
+     [("y4m-w", [], 16384), ("header-end", [], -8), ("frame-count", [], -8)],
+     "`-8` a frame size above the cap 2^28"),
+    ("T15 declared-larger-than-file", b"YUV4MPEG2 W8000 H8000 F1:1\nFRAME\n" + bytes(10),
+     [("header-end", [], -9), ("frame-start", [0], -9)],
+     "makes the size check (`-8`, `-9`) before it returns an offset"),
+    ("T16 short-payload", b"YUV4MPEG2 W2 H2 F1:1\nFRAME\n" + bytes(5),
+     [("header-end", [], -9)],
+     "`-9` the bytes after the header are not a whole number of frames"),
+    ("T17 frame-index", b"YUV4MPEG2 W2 H2 F25:1\n" + b"FRAME\n" + P(6),
+     [("header-end", [], 22), ("frame-count", [], 1), ("frame-start", [1], -10),
+      ("frame-start", [-1], -10), ("frame", [0], [0, 1, 2, 3, 4, 5]), ("luma", [0], [0, 1, 2, 3])],
+     "`-10` a frame index out of range"),
+    ("T18 bad-marker", b"YUV4MPEG2 W2 H2 F1:1\nFRAMX\n" + bytes(6),
+     [("frame-count", [], 1), ("frame-start", [0], -11), ("frame", [0], [])],
+     "`-11` a frame marker other than exactly `FRAME` LF"),
+    ("T19 frame-param", b"YUV4MPEG2 W2 H2 F1:1\nFRAME Ip\n" + bytes(3),
+     [("frame-count", [], 1), ("frame-start", [0], -11)],
+     "including frame parameters"),
+    ("T20 zero-frames", b"YUV4MPEG2 W3 H3 F1:1 C420\n",
+     [("header-end", [], 26), ("frame-count", [], 0), ("frame-start", [0], -10)],
+     "-9 unless `(bytes-length buf) - (lf + 1)` is a multiple of `fs + 6`"),
+    ("T21 first-wins", b"YUV4MPEG2 W2 H2 F1:1 W5 Ip A1:1 XYSCSS=420JPEG\n" + b"FRAME\n" + P(6),
+     [("y4m-w", [], 2), ("header-end", [], 47), ("frame-count", [], 1)],
+     "the first occurrence of a tag wins"),
+    ("T22 c420p10", C420P10.read_bytes(),
+     [("header-end", [], -7), ("frame-count", [], -7)],
+     "or that starts with `420p` and a digit"),
+]
+
+# The 7x5, 2-frame ffmpeg case. The y4m length is not pinned (review S4): it
+# depends on the header ffmpeg's version writes; F2 computes it from the LF.
+FF_EXPECT_7X5 = {"yuv": 118, "luma": 70, "probe": {"w": 7, "h": 5, "fn": 30000, "fd": 1001, "frames": 2}}
+
+Y4M_EXPORTS = ("y4m-w", "y4m-h", "y4m-fn", "y4m-fd", "header-end", "frame-count", "frame-start",
+               "frame", "luma", "dec", "frames-out", "encode")
+
+
+def _ffmpeg_ci_problem(env, which) -> str | None:
+    """A message when the run is in CI (env has CI) and ffmpeg or ffprobe is
+    missing: CI must have the Y4M oracle, so no ffmpeg cell may skip there."""
+    if env.get("CI") and (which("ffmpeg") is None or which("ffprobe") is None):
+        return "CI is set but ffmpeg or ffprobe is not on PATH: the ffmpeg cells would skip"
+    return None
+
+
+def _chroma(n: int) -> int:
+    return (n + 1) // 2
+
+
+def _stub(*args: str, env: dict | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(["python3", "-I", str(FFSTUB), *args], capture_output=True, text=True,
+                          timeout=TIMEOUT_S, env=env)
+
+
+@pytest.fixture(scope="module")
+def ff_gen(tmp_path_factory):
+    d = tmp_path_factory.mktemp("ffgen")
+    p = _tool("y4mff.py", "gen", str(d))
+    return d, p
+
+
+def test_f1_ffmpeg_is_present_in_ci():
+    """F1. In CI (CI set), ffmpeg and ffprobe are on PATH, so the ffmpeg
+    cells cannot skip there; the check itself gives a message for a CI with
+    no ffmpeg and none outside CI."""
+    assert _ffmpeg_ci_problem({"CI": "1"}, lambda n: None) is not None
+    assert _ffmpeg_ci_problem({}, lambda n: None) is None
+    assert _ffmpeg_ci_problem({"CI": "1"}, lambda n: "/bin/" + n) is None
+    problem = _ffmpeg_ci_problem(os.environ, shutil.which)
+    assert problem is None, problem
+
+
+@needs_ffmpeg
+def test_f2_gen_writes_ffmpeg_streams(ff_gen):
+    """F2. `gen` writes each case's stream, its yuv420p and luma decodes and
+    its probe. Every length is computed here from the case's w, h and frames,
+    not by the harness; the y4m length from the first LF (review S4)."""
+    d, p = ff_gen
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert (d / "7x5-2f.yuv").stat().st_size == FF_EXPECT_7X5["yuv"]
+    assert (d / "7x5-2f.luma").stat().st_size == FF_EXPECT_7X5["luma"]
+    assert json.loads((d / "7x5-2f.json").read_text()) == FF_EXPECT_7X5["probe"]
+    for name, w, h, frames, rate in y4mff.FF_CASES:
+        fs = w * h + 2 * _chroma(w) * _chroma(h)
+        y4m = (d / f"{name}.y4m").read_bytes()
+        assert len(y4m) == (y4m.index(b"\n") + 1) + frames * (fs + 6), name
+        assert (d / f"{name}.yuv").stat().st_size == frames * fs, name
+        assert (d / f"{name}.luma").stat().st_size == frames * w * h, name
+        fn, _, fd = rate.partition("/")
+        assert json.loads((d / f"{name}.json").read_text()) == {
+            "w": w, "h": h, "fn": int(fn), "fd": int(fd or 1), "frames": frames}, name
+
+
+@needs_ffmpeg
+def test_f3_rows_cut_ffmpeg_output(ff_gen, tmp_path):
+    """F3. `rows` on gen's output: per case the stream's bytes, the 5 header
+    checks against the probe, and frame and luma at each k; frame k is the
+    stub's (ffmpeg's) y4m-frame output at k."""
+    d, _ = ff_gen
+    out = tmp_path / "rows.json"
+    p = _tool("y4mff.py", "rows", str(d), str(out))
+    assert p.returncode == 0, p.stdout + p.stderr
+    rows = json.loads(out.read_text())
+    assert [r["name"] for r in rows] == [c[0] for c in y4mff.FF_CASES]
+    for r, (name, w, h, frames, _) in zip(rows, y4mff.FF_CASES):
+        assert bytes(r["data"]) == (d / f"{name}.y4m").read_bytes()
+        probe = json.loads((d / f"{name}.json").read_text())
+        checks = r["checks"]
+        assert len(checks) == 5 + 2 * frames, name
+        assert checks[:5] == [["y4m-w", [], probe["w"]], ["y4m-h", [], probe["h"]], ["y4m-fn", [], probe["fn"]],
+                              ["y4m-fd", [], probe["fd"]], ["frame-count", [], probe["frames"]]]
+        for k in range(frames):
+            f = tmp_path / f"{name}.{k}"
+            s = _stub("y4m-frame", str(d / f"{name}.y4m"), str(f), str(k))
+            assert s.returncode == 0, s.stderr
+            assert checks[5 + 2 * k] == ["frame", [k], list(f.read_bytes())], (name, k)
+            assert checks[6 + 2 * k][:2] == ["luma", [k]]
+            assert len(checks[6 + 2 * k][2]) == w * h, (name, k)
+
+
+@needs_ffmpeg
+def test_f4_exe_check_passes_a_right_and_fails_a_wrong_tool(tmp_path):
+    """F4. `exe` against the ffmpeg stub: every command is the same; with
+    FFSTUB_FLIP=1 (the last byte of every output flipped) it fails and names
+    the encode of 7x5-2f (found only by decoding the encoded stream)."""
+    cmd = f"python3 -I {FFSTUB}"
+    m = sum(2 * frames + 2 for _, _, _, frames, _ in y4mff.FF_CASES)
+    ok = _tool("y4mff.py", "exe", cmd, str(tmp_path / "ok"))
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert f"y4mff: exe: {m} of {m} the same" in ok.stdout
+    env = {**os.environ, "FFSTUB_FLIP": "1"}
+    bad = subprocess.run(["python3", "-I", str(IMAGE_TOOLS / "y4mff.py"), "exe", cmd, str(tmp_path / "bad")],
+                         capture_output=True, text=True, timeout=TIMEOUT_S, env=env)
+    assert bad.returncode == 1, bad.stdout + bad.stderr
+    assert "7x5-2f" in bad.stdout
+    assert "DIFFERENT: 7x5-2f y4m-encode" in bad.stdout.splitlines()
+
+
+def test_f5_checks_text(tmp_path):
+    """F5. `checks` writes one LLMLL check per (row, check), named by the row
+    and the function, with the args only when there are any (no ffmpeg)."""
+    rows = tmp_path / "rows.json"
+    rows.write_text(json.dumps({"name": "r", "data": [1, 2],
+                                "checks": [["frame-count", [], -9], ["frame", [0], [7]]]}))
+    out = tmp_path / "out.llmll"
+    env = {**os.environ, "PATH": "/nonexistent"}
+    p = subprocess.run([sys.executable, "-I", str(IMAGE_TOOLS / "y4mff.py"), "checks", str(rows), str(out)],
+                       capture_output=True, text=True, timeout=TIMEOUT_S, env=env)
+    assert p.returncode == 0, p.stdout + p.stderr
+    text = out.read_text()
+    assert text.count("(check ") == 2
+    assert "(import y4m)" in text
+    assert ('(check "r frame-count" (for-all [x: int] (match (bytes-from-list [1 2]) '
+            "((Success b) (= (y4m.frame-count b) -9)) ((Error e) false))))") in text
+    assert ('(check "r frame 0" (for-all [x: int] (match (bytes-from-list [1 2]) '
+            "((Success b) (= (bytes-to-list (y4m.frame b 0)) [7])) ((Error e) false))))") in text
+    # Every other command needs ffmpeg: with none on PATH, `gen` exits 2.
+    g = subprocess.run([sys.executable, "-I", str(IMAGE_TOOLS / "y4mff.py"), "gen", str(tmp_path / "w")],
+                       capture_output=True, text=True, timeout=TIMEOUT_S, env=env)
+    assert g.returncode == 2
+    assert "y4mff: no ffmpeg on PATH" in g.stderr
+
+
+def _collapse(s: str) -> str:
+    return " ".join(s.split())
+
+
+def test_f6_sentinel_table():
+    """F6. SENTINELS covers every code -1 to -11, cites a clause that is in
+    CONTRACTS.md (whitespace collapsed), has unique row names, and names only
+    the 12 exports of y4m."""
+    exports = re.search(r"\(export ([^)]*)\)", (IMAGE / "holed" / "y4m.llmll").read_text()).group(1).split()
+    assert tuple(exports) == Y4M_EXPORTS
+    contracts = _collapse((IMAGE / "CONTRACTS.md").read_text())
+    names = [r[0] for r in SENTINELS]
+    assert len(names) == len(set(names))
+    codes = {v for _, _, checks, _ in SENTINELS for _, _, v in checks if isinstance(v, int)}
+    assert set(range(-11, 0)) <= codes, sorted(set(range(-11, 0)) - codes)
+    for name, data, checks, clause in SENTINELS:
+        assert isinstance(data, bytes) and checks, name
+        assert _collapse(clause) in contracts, (name, clause)
+        for fn, args, _ in checks:
+            assert fn in Y4M_EXPORTS, (name, fn)
+            assert all(isinstance(a, int) for a in args), (name, fn)
