@@ -53,7 +53,7 @@ The counting (plan amendment 2026-12-03): the refutation rate is computed over
 the functions the classifier calls `covered`. Every `verified` mutant of a
 covered function must be listed in EQUIVALENT.md with a reason; an unlisted
 one is a soundness alarm and the exit code is 1. Mutants of shape-verified
-functions (the pnmhdr scan drivers and pnm) and of uncovered or exempt
+functions (the pnmhdr and y4m-hdr scan drivers, and pnm) and of uncovered or exempt
 functions (blur-at, F1) are reported on their own lines, with no alarm and no
 entry in the rate. The run takes solver limits from solver-limits.txt only.
 
@@ -97,8 +97,9 @@ import classify  # noqa: E402
 HERE = Path(__file__).resolve().parent.parent
 
 # The core modules outside ops, leaf first (Part A module table, at split in
-# five, y4m deferred by F2). main is the shell and ops is not mutated.
-MODULES = ["px", "geom", "at-px", "at-flip", "at-crop", "at-resize", "at-blur", "pnmhdr", "pnm"]
+# five, y4m-hdr added by IMAGE-LIB-2). main is the shell and ops is not
+# mutated.
+MODULES = ["px", "geom", "at-px", "at-flip", "at-crop", "at-resize", "at-blur", "pnmhdr", "y4m-hdr", "pnm"]
 # Modules whose int results are 8-bit samples: constant result 255 too.
 SAMPLE_VALUED = ("px", "at-px", "at-flip", "at-crop", "at-resize", "at-blur")
 # The fixed sample's modules: those that verify in seconds. Sorted, the first
@@ -633,7 +634,7 @@ def main(argv: list[str]) -> int:
     for r in results:
         print(f"{r['id']} {r['class']} {r['operator_name']} {r['outcome']} {r['seconds']}s {r['source']}")
     cols = ("refuted", "fallback", "resource-limit", "verified", "dropped")
-    labels = {"covered": "covered", "shape-verified": "shape-verified (pnmhdr drivers, pnm; no rate)",
+    labels = {"covered": "covered", "shape-verified": "shape-verified (pnmhdr and y4m-hdr drivers, pnm; no rate)",
               "other": "uncovered or exempt (blur-at, F1; no rate)"}
     for g in ("covered", "shape-verified", "other"):
         print(f"mutants: {labels[g]}: " + ", ".join(f"{summary[g][c]} {c}" for c in cols))

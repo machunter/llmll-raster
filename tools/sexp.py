@@ -48,10 +48,18 @@ def parse(text: str) -> list:
 
 
 def show(form) -> str:
-    """One canonical line: single spaces, none inside the delimiters."""
+    """One canonical line: single spaces, none inside the delimiters. A let
+    binding is printed `(name expr)` whether the source wrote it with
+    parentheses or brackets (`(let [[b x]] ...)` and `(let [(b x)] ...)`
+    are one form, and the JSON-AST keeps no trace of which was written), so
+    a source body prints as tools/mutants.py prints its JSON-AST."""
     if isinstance(form, Lst):
         o, c = ("[", "]") if form.bracket else ("(", ")")
-        return o + " ".join(show(x) for x in form) + c
+        items = list(form)
+        if not form.bracket and len(items) >= 2 and items[0] == "let" \
+                and isinstance(items[1], Lst) and items[1].bracket:
+            items[1] = Lst([Lst(b) if isinstance(b, Lst) else b for b in items[1]], bracket=True)
+        return o + " ".join(show(x) for x in items) + c
     return form
 
 

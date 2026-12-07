@@ -1,0 +1,87 @@
+You fill one typed hole of the LLMLL module y4m-hdr of the llmll-raster
+library: the hole ?magic-byte-body, the body of magic-byte. Your label is h03.
+
+The contract (normative; you may not change it):
+-- contract begin --
+## y4m-hdr
+
+Level L1 (IMAGE-LIB-2). Byte-level YUV4MPEG2 header scans (Part A,
+"Untrusted input"). Bytes are ints `0..255`. The module is built through the
+hole workflow: the skeleton is `holed/y4m-hdr.llmll`, the bodies are
+`fills/y4m-hdr.sexp`, and `y4m-hdr.llmll` is generated from them by
+`tools/holes.py`. The kernels `is-digit`, `acc-digit`, `magic-byte`,
+`marker-byte`, `is-420` and `frame-size` have exact posts and are in the
+covered target. The scan drivers `find-lf`, `magic-ok`, `marker-ok`,
+`find-param`, `num-end`, `num-val` and `field` are `def-shell` (they call the
+kernels of this module, or themselves) and shape-verified (F1): an exact post
+would need a quantifier over the bytes they scan. `num-end` holds the digit
+cap (rule 1).
+A `- decreases:` line is the skeleton's measure; `tools/contracts.py` does
+not read it, and `tools/holes.py refill` keeps the source equal to the
+skeleton.
+### magic-byte
+- pre: `(and (>= i 0) (<= i 9))`
+- post: `(and (=> (= i 0) (= result 89)) (and (=> (= i 1) (= result 85)) (and (=> (= i 2) (= result 86)) (and (=> (= i 3) (= result 52)) (and (=> (= i 4) (= result 77)) (and (=> (= i 5) (= result 80)) (and (=> (= i 6) (= result 69)) (and (=> (= i 7) (= result 71)) (and (=> (= i 8) (= result 50)) (=> (= i 9) (= result 32)))))))))))`
+- sig: `[i: int] -> int`
+- does: Byte `i` of the 10-byte magic `YUV4MPEG2 ` (the magic and its space).
+-- contract end --
+
+The checkout response for this hole (token, typing context, the contracts
+of the functions in scope):
+-- checkout begin --
+{"assumptions":null,"available_functions":[{"name":"is-digit","params":[{"name":"b","type":"int"}],"post":"(= result (and (>= b 48) (<= b 57)))","pre":"(and (>= b 0) (<= b 255))","return_type":"bool","returns":"bool","status":"unfilled","tier":"asserted"},{"name":"acc-digit","params":[{"name":"acc","type":"int"},{"name":"b","type":"int"}],"post":"(= result (+ (* acc 10) (- b 48)))","pre":"(and (>= acc 0) (and (< acc 100000000) (and (>= b 48) (<= b 57))))","return_type":"int","returns":"int","status":"unfilled","tier":"asserted"},{"name":"magic-byte","params":[{"name":"i","type":"int"}],"post":"(and (=> (= i 0) (= result 89)) (and (=> (= i 1) (= result 85)) (and (=> (= i 2) (= result 86)) (and (=> (= i 3) (= result 52)) (and (=> (= i 4) (= result 77)) (and (=> (= i 5) (= result 80)) (and (=> (= i 6) (= result 69)) (and (=> (= i 7) (= result 71)) (and (=> (= i 8) (= result 50)) (=> (= i 9) (= result 32)))))))))))","pre":"(and (>= i 0) (<= i 9))","return_type":"int","returns":"int","status":"hole","tier":"asserted"},{"name":"marker-byte","params":[{"name":"i","type":"int"}],"post":"(and (=> (= i 0) (= result 70)) (and (=> (= i 1) (= result 82)) (and (=> (= i 2) (= result 65)) (and (=> (= i 3) (= result 77)) (and (=> (= i 4) (= result 69)) (=> (= i 5) (= result 10)))))))","pre":"(and (>= i 0) (<= i 5))","return_type":"int","returns":"int","status":"unfilled","tier":"asserted"},{"name":"is-420","params":[{"name":"b1","type":"int"},{"name":"b2","type":"int"},{"name":"b3","type":"int"}],"post":"(= result (and (= b1 52) (and (= b2 50) (= b3 48))))","pre":null,"return_type":"bool","returns":"bool","status":"unfilled","tier":"asserted"},{"name":"frame-size","params":[{"name":"w","type":"int"},{"name":"h","type":"int"}],"post":"(and (= result (+ (* w h) (* 2 (* (/ (+ w 1) 2) (/ (+ h 1) 2))))) (>= result 3))","pre":"(and (>= w 1) (>= h 1))","return_type":"int","returns":"int","status":"unfilled","tier":"asserted"},{"name":"find-lf","params":[{"name":"buf","type":"bytes"},{"name":"i","type":"int"}],"post":"(or (= result -1) (and (>= result i) (< result (bytes-length buf))))","pre":"(and (>= i 0) (<= i (bytes-length buf)))","return_type":"int","returns":"int","status":"unfilled","tier":"asserted"},{"name":"magic-ok","params":[{"name":"buf","type":"bytes"},{"name":"i","type":"int"}],"post":"(=> result (>= (bytes-length buf) 10))","pre":"(and (>= i 0) (and (<= i 10) (<= i (bytes-length buf))))","return_type":"bool","returns":"bool","status":"unfilled","tier":"asserted"},{"name":"marker-ok","params":[{"name":"buf","type":"bytes"},{"name":"pos","type":"int"},{"name":"i","type":"int"}],"post":"(=> result (<= (+ pos 6) (bytes-length buf)))","pre":"(and (>= pos 0) (and (>= i 0) (and (<= i 6) (<= (+ pos i) (bytes-length buf)))))","return_type":"bool","returns":"bool","status":"unfilled","tier":"asserted"},{"name":"find-param","params":[{"name":"buf","type":"bytes"},{"name":"pos","type":"int"},{"name":"end","type":"int"},{"name":"tag","type":"int"}],"post":"(or (= result -1) (and (> result pos) (<= result end)))","pre":"(and (>= pos 0) (and (<= pos end) (<= end (bytes-length buf))))","return_type":"int","returns":"int","status":"unfilled","tier":"asserted"},{"name":"num-end","params":[{"name":"buf","type":"bytes"},{"name":"pos","type":"int"},{"name":"k","type":"int"}],"post":"(or (= result -1) (and (>= result pos) (and (<= result (+ pos (- 9 k))) (<= result (bytes-length buf)))))","pre":"(and (>= pos 0) (and (<= pos (bytes-length buf)) (and (>= k 0) (<= k 9))))","return_type":"int","returns":"int","status":"unfilled","tier":"asserted"},{"name":"num-val","params":[{"name":"buf","type":"bytes"},{"name":"start","type":"int"},{"name":"end","type":"int"}],"post":"(and (>= result 0) (< result 1000000000))","pre":"(and (< start end) (<= end (+ start 9)))","return_type":"int","returns":"int","status":"unfilled","tier":"asserted"},{"name":"field","params":[{"name":"buf","type":"bytes"},{"name":"pos","type":"int"},{"name":"end","type":"int"},{"name":"t","type":"int"}],"post":"(or (= result -2) (or (= result -3) (and (>= result 0) (< result 1000000000))))","pre":"(and (>= pos 0) (and (<= pos end) (< end (bytes-length buf))))","return_type":"int","returns":"int","status":"unfilled","tier":"asserted"},{"name":"bit-and","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bit-or","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bit-xor","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bit-shl","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bit-shr","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"string-from-code","params":[{"name":"p0","type":"int"}],"post":null,"pre":"(and (and (>= p0 0) (<= p0 1114111)) (or (< p0 55296) (> p0 57343)))","return_type":"string","returns":"string","status":"builtin","tier":null}],"brief_version":"0.12.3","consumed_guarantees":null,"contract_pre":"(and (>= i 0) (<= i 9))","expected_return_type":"int","hole_kind":"hole-named","in_scope":[{"name":"acc-digit","source":"let-binding","type":"fn[2 args] -> int"},{"name":"field","source":"let-binding","type":"fn[4 args] -> int"},{"name":"find-lf","source":"let-binding","type":"fn[2 args] -> int"},{"name":"find-param","source":"let-binding","type":"fn[4 args] -> int"},{"name":"frame-size","source":"let-binding","type":"fn[2 args] -> int"},{"name":"i","source":"param","type":"int"},{"name":"is-420","source":"let-binding","type":"fn[3 args] -> bool"},{"name":"is-digit","source":"let-binding","type":"fn[1 args] -> bool"},{"name":"magic-byte","source":"let-binding","type":"fn[1 args] -> int"},{"name":"magic-ok","source":"let-binding","type":"fn[2 args] -> bool"},{"name":"marker-byte","source":"let-binding","type":"fn[1 args] -> int"},{"name":"marker-ok","source":"let-binding","type":"fn[3 args] -> bool"},{"name":"num-end","source":"let-binding","type":"fn[3 args] -> int"},{"name":"num-val","source":"let-binding","type":"fn[3 args] -> int"}],"obligation_id":null,"path_condition":null,"pointer":"/statements/3/body","postcondition_goal":"(and (=> (= i 0) (= result 89)) (and (=> (= i 1) (= result 85)) (and (=> (= i 2) (= result 86)) (and (=> (= i 3) (= result 52)) (and (=> (= i 4) (= result 77)) (and (=> (= i 5) (= result 80)) (and (=> (= i 6) (= result 69)) (and (=> (= i 7) (= result 71)) (and (=> (= i 8) (= result 50)) (=> (= i 9) (= result 32)))))))))))","source_hash":"0aa1321212d3dec3e6af91a74c6718cdc8eb7a432f9fc309e67c521351b310e7","timestamp":"2026-12-07T06:28:50.074447Z","token":"34c44358c41dd3c25fdaa356454e11eb4152bf01046b535137394b3eada2d11f","ttl":3600,"verified_hash":null}
+-- checkout end --
+
+Run every command from the directory $REPO (cd there first) with
+LLMLL_BIN=$LLMLL_BIN set. Your sandbox is work/swarm/y4m-hdr/magic-byte-r1, a path relative to $REPO.
+Write files only inside work/swarm/y4m-hdr/magic-byte-r1.
+
+To fill a hole: write one s-expression to work/swarm/y4m-hdr/magic-byte-r1/body-magic-byte.sexp and run
+  python3 -I tools/holes.py try y4m-hdr magic-byte work/swarm/y4m-hdr/magic-byte-r1/body-magic-byte.sexp work/swarm/y4m-hdr/magic-byte-r1 --agent h03
+Exit 0 (PatchSuccess) fills it. On exit 1, read the diagnostics in the
+result, change the body and try again.
+
+To split a hole whose body is too large to prove (def-shell holes only):
+write work/swarm/y4m-hdr/magic-byte-r1/refine-magic-byte.sexp with the body first, then 1 to 3 new
+functions that the body calls, each as
+  (def-shell NAME [params] -> TYPE (pre ...) (post ...) ?NAME-body)
+with (decreases ...) before the hole when NAME calls itself. Run
+  python3 -I tools/holes.py refine y4m-hdr magic-byte work/swarm/y4m-hdr/magic-byte-r1/refine-magic-byte.sexp work/swarm/y4m-hdr/magic-byte-r1 --agent h03
+then, for each new function, run
+  python3 -I tools/holes.py checkout y4m-hdr NAME work/swarm/y4m-hdr/magic-byte-r1
+and fill its hole as above (use body-NAME.sexp). A new function's post
+must pin its result, as an equation or a biconditional: a post that a
+constant or identity body satisfies is rejected as vacuous. A new hole
+may be split once more; deeper splits are refused.
+  python3 -I tools/holes.py status work/swarm/y4m-hdr/magic-byte-r1
+lists the open holes; the task is done when it lists none.
+
+Limits: at most 5 tries per hole, and 15 try or refine runs in all.
+
+For the language, read only these line ranges:
+- $LLMLL_DOCS/LLMLL.md lines 501-598 (def, def-shell,
+  recursion, result), 1123-1264 (verification scope, body-faithful
+  verification), 1332-1377 (holes), 2454-2635 (hole delegation,
+  JSON-Patch, checkout), 3513-3566 (bytes operations)
+- $LLMLL_DOCS/docs/getting-started.md lines 714-835
+  (checkout, patch, refine)
+Besides these, read only work/swarm/y4m-hdr/magic-byte-r1/y4m-hdr.llmll and the files you write.
+
+Rules:
+- The body must be proved, not assumed: try uses --require-proof.
+- A def body calls no function of its own module. A def-shell body may
+  call the functions the checkout response lists, its own new functions,
+  and itself; the skeleton's decreases clause is fixed.
+- Guard every bytes-get and bytes-slice with the bound its precondition
+  needs. A run-time guard that repeats what a callee's post states is
+  allowed.
+- Write no string literal with an escape sequence; write a LF byte as
+  (bytes-make 1 10). fn is a reserved word.
+- No y4m-hdr function and no y4m decode function (y4m-w, y4m-h, y4m-fn,
+  y4m-fd, header-end, frame-count, frame-start, frame, luma), and none of
+  their new functions, calls bytes-make, bytes-tabulate, bytes-concat,
+  bytes-concat-many, bytes-from-string or bytes-from-list: they read and
+  slice only.
+
+Report: the holes still open (none on success), the last verdict per
+hole, the number of runs, and every new function you added.

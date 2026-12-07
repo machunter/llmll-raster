@@ -28,9 +28,15 @@
 
 F1 (user decision 2026-11-29) and the step-3 amendment (2026-11-30) exempt
 from the covered target: every function of `pnm`, the pnmhdr scan drivers
-and `blur-at`. `ops` is outside the target and `main` is the shell. A new
-function of `pnm` is exempt; a new function anywhere else outside `ops` must
-be covered, or listed here by a reviewed edit.
+and `blur-at`. IMAGE-LIB-2 adds the seven y4m-hdr scan drivers (find-lf,
+magic-ok, marker-ok, find-param, num-end, num-val, field), by the same F1
+reasoning: an exact post would need a quantifier over the bytes they scan.
+A function split from a hole by the hole workflow (`tools/holes.py splits`,
+read from `fills/<module>.sexp` of the source directory) takes its parent's
+exemption: the split part of an F1 driver is F1 too. `ops` is outside the
+target and `main` is the shell. A new function of `pnm` is exempt; a new
+function anywhere else outside `ops` must be covered, or listed here by a
+reviewed edit.
 
 A full run compares the classes with the whole of COVERED.json, so a covered
 function of a deleted or renamed module fails as missing. With `--modules`,
@@ -51,6 +57,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import classify  # noqa: E402
+import holes  # noqa: E402
 
 HERE = Path(__file__).resolve().parent.parent
 
@@ -60,7 +67,10 @@ NOT_LIBRARY = {"props"}
 OUTSIDE = {"ops", "main"}
 # F1 and the 2026-11-30 amendment: exempt from the covered target.
 F1_MODULES = {"pnm"}
-F1_FUNCTIONS = {"pnmhdr.skip-ws", "pnmhdr.num-end", "pnmhdr.num-val", "at-blur.blur-at"}
+F1_FUNCTIONS = {"pnmhdr.skip-ws", "pnmhdr.num-end", "pnmhdr.num-val", "at-blur.blur-at",
+                # IMAGE-LIB-2: the y4m-hdr scan drivers (F1 reasoning).
+                "y4m-hdr.find-lf", "y4m-hdr.magic-ok", "y4m-hdr.marker-ok", "y4m-hdr.find-param",
+                "y4m-hdr.num-end", "y4m-hdr.num-val", "y4m-hdr.field"}
 
 
 def library_modules(src: Path) -> list[str]:
@@ -68,12 +78,18 @@ def library_modules(src: Path) -> list[str]:
                   if p.name[: -len(".llmll")] not in NOT_LIBRARY)
 
 
-def exempt(name: str) -> bool:
-    return name.split(".", 1)[0] in OUTSIDE | F1_MODULES or name in F1_FUNCTIONS
+def exempt(name: str, src: Path = HERE) -> bool:
+    """True when F1 (or OUTSIDE) exempts `name` from the covered target. A
+    split function (holes.splits of `src`) is exempt when its parent is."""
+    module = name.split(".", 1)[0]
+    if module in OUTSIDE | F1_MODULES or name in F1_FUNCTIONS:
+        return True
+    parent = holes.splits(Path(src), module).get(name.split(".", 1)[-1])
+    return parent is not None and exempt(f"{module}.{parent[0]}", src)
 
 
 def check_classes(measured: dict[str, str], baseline: dict[str, str],
-                  modules: set[str]) -> tuple[list[str], list[str]]:
+                  modules: set[str], src: Path = HERE) -> tuple[list[str], list[str]]:
     """(failures, diff lines) of the covered-set ratchet over `modules`."""
     fails, diff = [], []
     base = {k: v for k, v in baseline.items() if k.split(".", 1)[0] in modules}
@@ -85,7 +101,7 @@ def check_classes(measured: dict[str, str], baseline: dict[str, str],
             fails.append(f"{name}: covered in COVERED.json and missing from the library")
         elif was == "covered" and now != "covered":
             fails.append(f"{name}: covered in COVERED.json and now {now}")
-        elif now is not None and now != "covered" and not exempt(name):
+        elif now is not None and now != "covered" and not exempt(name, src):
             # Listing a function in COVERED.json with a non-covered class does
             # not exempt it: the only exemptions are OUTSIDE and F1 above.
             fails.append(f"{name}: a new core function outside ops and not covered ({now})")
@@ -160,7 +176,7 @@ def main(argv: list[str]) -> int:
     # renamed cannot take its covered functions out of the comparison; only
     # --modules narrows it.
     scope = set(modules) if a.modules else set(modules) | {k.split(".", 1)[0] for k in baseline}
-    class_fails, diff = check_classes(measured, baseline, scope)
+    class_fails, diff = check_classes(measured, baseline, scope, a.dir)
     try:
         rate_fails, info = check_rate(summary, rate)
     except (KeyError, TypeError, ValueError, ZeroDivisionError) as e:

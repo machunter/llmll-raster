@@ -44,14 +44,15 @@ import sexp  # noqa: E402
 
 HERE = Path(__file__).resolve().parent.parent
 
-# The module table of Part A, with F2 (y4m deferred), and `at` split into five
-# modules (plan amendment 2026-11-30). A module not listed is core at an
+# The module table of Part A, with `at` split into five modules (plan
+# amendment 2026-11-30) and the Y4M modules of IMAGE-LIB-2 (y4m-hdr at L1,
+# y4m at L2; F2 had deferred them from IMAGE-LIB-1). A module not listed is core at an
 # unknown level; only `shell` changes the class.
 LEVELS = {
     "px": "L0", "geom": "L0",
     "at-px": "L1", "at-flip": "L1", "at-crop": "L1", "at-resize": "L1", "at-blur": "L1",
-    "pnmhdr": "L1",
-    "ops": "L2", "pnm": "L2",
+    "pnmhdr": "L1", "y4m-hdr": "L1",
+    "ops": "L2", "pnm": "L2", "y4m": "L2",
     "main": "shell",
 }
 TIMEOUT_S = 600

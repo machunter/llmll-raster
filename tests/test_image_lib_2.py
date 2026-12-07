@@ -1007,3 +1007,302 @@ def test_f6_sentinel_table():
         for fn, args, _ in checks:
             assert fn in Y4M_EXPORTS, (name, fn)
             assert all(isinstance(a, int) for a in args), (name, fn)
+
+
+# ---------------------------------------------------------------------------
+# Step 4: y4m-hdr, filled hole by hole by the swarm (holes.py sandbox, brief,
+# try/refine, accept, assemble, apply). y4m-hdr.llmll is generated from
+# holed/ and fills/; these cells check the classes, the replay, the hole log
+# and the briefs, the witnesses of tests/fixtures/image_lib_2/hdrcheck.llmll,
+# the ratchet's F1 exemption of the drivers, build.sh's class check and
+# refill, and the mutants of the six kernels.
+
+import mutants  # noqa: E402
+import ratchet  # noqa: E402
+
+HDR_KERNELS = ("is-digit", "acc-digit", "magic-byte", "marker-byte", "is-420", "frame-size")
+HDR_DRIVERS = ("find-lf", "magic-ok", "marker-ok", "find-param", "num-end", "num-val", "field")
+HDRCHECK = FIXTURES_2 / "hdrcheck.llmll"
+
+
+def _hole_copy(d: Path) -> Path:
+    """CONTRACTS.md, holed/, fills/ and the root y4m-hdr.llmll in D."""
+    d.mkdir(parents=True)
+    shutil.copy(IMAGE / "CONTRACTS.md", d / "CONTRACTS.md")
+    for sub in ("holed", "fills"):
+        shutil.copytree(IMAGE / sub, d / sub)
+    shutil.copy(IMAGE / "y4m-hdr.llmll", d / "y4m-hdr.llmll")
+    return d
+
+
+def _change_is_digit_body(path: Path) -> None:
+    """Change one byte of is-digit's body (the first 48 after its post) in
+    PATH, a generated y4m-hdr.llmll."""
+    text = path.read_text()
+    start = text.index("(def is-digit")
+    body = text.index("(post", start)
+    body = text.index("\n", body)
+    k = text.index("48", body)
+    assert k < text.index("(def acc-digit"), "is-digit's body has no 48"
+    path.write_text(text[:k] + "47" + text[k + 2:])
+
+
+def _hdr_classes(tmp: Path) -> dict[str, str]:
+    p = _tool("classify.py", "--work", str(tmp / "classify"), "--json", "y4m-hdr")
+    assert p.returncode == 0, p.stdout + p.stderr
+    return {f"{r['module']}.{r['function']}": r["class"] for r in json.loads(p.stdout)}
+
+
+@needs_solver
+def test_h1_y4m_hdr_classes(tmp_path):
+    """H1. contracts.py y4m-hdr matches the root module, and classify gives
+    the six kernels covered, the seven drivers shape-verified and every
+    split function covered or shape-verified."""
+    c = _tool("contracts.py", "y4m-hdr")
+    assert c.returncode == 0, c.stdout + c.stderr
+    got = _hdr_classes(tmp_path)
+    sp = holes.splits(IMAGE, "y4m-hdr")
+    want = {f"y4m-hdr.{f}" for f in HDR_KERNELS + HDR_DRIVERS} | {f"y4m-hdr.{f}" for f in sp}
+    assert set(got) == want, got
+    for f in HDR_KERNELS:
+        assert got[f"y4m-hdr.{f}"] == "covered", (f, got)
+    for f in HDR_DRIVERS:
+        assert got[f"y4m-hdr.{f}"] == "shape-verified", (f, got)
+    for f in sp:
+        assert got[f"y4m-hdr.{f}"] in ("covered", "shape-verified"), (f, got)
+
+
+@needs_solver
+def test_h2_y4m_hdr_replays(tmp_path):
+    """H2. `holes.py refill y4m-hdr` replays holed/ and fills/ into the root
+    module byte for byte; with one body changed in a copy it exits 1 naming
+    y4m-hdr."""
+    ok = _holes(IMAGE, "refill", "y4m-hdr", "--work", str(tmp_path / "w1"))
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "refill: y4m-hdr: y4m-hdr.llmll equals the replay" in ok.stdout
+    d = _hole_copy(tmp_path / "lib")
+    _change_is_digit_body(d / "y4m-hdr.llmll")
+    bad = _holes(d, "refill", "y4m-hdr", "--work", str(tmp_path / "w2"))
+    assert bad.returncode == 1, bad.stdout + bad.stderr
+    assert "refill y4m-hdr" in bad.stderr
+
+
+def test_h3_y4m_hdr_hole_log_and_briefs(tmp_path):
+    """H3. `holes.py audit y4m-hdr` passes on the repository, HOLES.md has a
+    row per node, and the audit fails on copies: one node's swarm records
+    removed (b), another root's accepted body appended to a brief after the
+    checkout block (e3), and a second apply run with one record missing (a);
+    the same second run complete passes."""
+    ok = _holes(IMAGE, "audit", "y4m-hdr")
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    nodes = [e["fn"] for e in holes._entries(IMAGE, "y4m-hdr")]
+    assert len(nodes) == 13 + len(holes.splits(IMAGE, "y4m-hdr"))
+    rows = [ln.split(" | ")[1] for ln in (IMAGE / "fills" / "HOLES.md").read_text().splitlines()
+            if ln.startswith("| y4m-hdr |")]
+    assert sorted(rows) == sorted(nodes)
+
+    def audit_of(name: str, change) -> subprocess.CompletedProcess:
+        d = _hole_copy(tmp_path / name)
+        change(d)
+        return _holes(d, "audit", "y4m-hdr")
+
+    def drop_swarm(d: Path) -> None:
+        _edit_log(d, lambda recs: [r for r in recs if not (r.get("phase") == "swarm" and r["fn"] == "is-digit")])
+
+    p = audit_of("no-swarm", drop_swarm)
+    assert p.returncode == 1 and p.stdout.startswith("audit: (b) is-digit"), p.stdout
+
+    def leak(d: Path) -> None:
+        body = next(e["body"] for e in holes._entries(d, "y4m-hdr") if e["fn"] == "find-lf")
+        swarm = [r for r in _log(d / "fills" / "hole-log.jsonl") if r.get("phase") == "swarm" and r["fn"] == "num-end"]
+        brief = d / "fills" / "briefs" / "y4m-hdr" / f"{swarm[-1]['sandbox']}.txt"
+        brief.write_text(brief.read_text() + "\n" + body + "\n")
+
+    p = audit_of("leak", leak)
+    assert p.returncode == 1 and p.stdout.startswith("audit: (e3)"), p.stdout
+
+    def second_run(drop: bool):
+        def change(d: Path) -> None:
+            def edit(recs):
+                ap = [r for r in recs if r.get("phase") == "apply"]
+                last = max(r["apply_run"] for r in ap)
+                new = [dict(r, apply_run=last + 1) for r in ap if r["apply_run"] == last]
+                return recs + (new[:-1] if drop else new)
+            _edit_log(d, edit)
+        return change
+
+    p = audit_of("short-run", second_run(True))
+    assert p.returncode == 1 and p.stdout.startswith("audit: (a)"), p.stdout
+    p = audit_of("full-run", second_run(False))
+    assert p.returncode == 0, p.stdout + p.stderr
+
+
+@pytest.fixture(scope="module")
+def hdr_verified(tmp_path_factory):
+    """y4m-hdr verified once in a scratch directory, with hdrcheck.llmll."""
+    d = tmp_path_factory.mktemp("hdr") / "v"
+    d.mkdir()
+    shutil.copy(IMAGE / "y4m-hdr.llmll", d / "y4m-hdr.llmll")
+    v = subprocess.run([*holes.llmll_cmd(), "verify", "--trust-report", "y4m-hdr.llmll"], cwd=d,
+                       capture_output=True, text=True, timeout=TIMEOUT_S)
+    assert v.returncode == 0, v.stdout + v.stderr
+    return d
+
+
+def _hdrcheck(d: Path, text: str) -> dict:
+    (d / "hdrcheck.llmll").write_text(text)
+    p = subprocess.run([*holes.llmll_cmd(), "--json", "test", "hdrcheck.llmll"], cwd=d,
+                       capture_output=True, text=True, timeout=TIMEOUT_S)
+    return json.loads(p.stdout)
+
+
+@needs_solver
+def test_h4_y4m_hdr_scan_witnesses(hdr_verified):
+    """H4. The hdrcheck witnesses: 13 checks, one per y4m-hdr contract
+    function, all PBTPassed, none skipped."""
+    d = _hdrcheck(hdr_verified, HDRCHECK.read_text())
+    rs = d["results"]
+    assert len(rs) == 13, rs
+    assert all(r["status"] == "PBTPassed" for r in rs), rs
+    assert not d.get("failed") and not d.get("skipped"), d
+    for f in HDR_KERNELS + HDR_DRIVERS:
+        assert sum(r["description"].startswith(f + ":") for r in rs) == 1, (f, rs)
+
+
+@needs_solver
+def test_h5_a_wrong_witness_fails(hdr_verified):
+    """H5. hdrcheck with field's -3 witness expecting 1234567890: that check
+    is PBTFailed (the witnesses can fail)."""
+    old = '(= (field (lf-ended "W1234567890 ") 1 12 32) -3)'
+    text = HDRCHECK.read_text()
+    assert text.count(old) == 1
+    rs = _hdrcheck(hdr_verified, text.replace(old, old[:-3] + "1234567890)"))["results"]
+    st = {r["description"].split(":")[0]: r["status"] for r in rs}
+    assert st["field"] == "PBTFailed", rs
+    assert all(v == "PBTPassed" for k, v in st.items() if k != "field"), rs
+
+
+def test_h6_ratchet_exempts_the_y4m_hdr_drivers(tmp_path):
+    """H6. ratchet.exempt is true for each y4m-hdr driver and false for each
+    kernel; a split of field (x-part) inherits field's exemption; a kernel
+    measured shape-verified fails check_classes, named."""
+    for f in HDR_DRIVERS:
+        assert ratchet.exempt(f"y4m-hdr.{f}"), f
+    for f in HDR_KERNELS:
+        assert not ratchet.exempt(f"y4m-hdr.{f}"), f
+    (tmp_path / "fills").mkdir()
+    (tmp_path / "fills" / "y4m-hdr.sexp").write_text(
+        ";; a split of field\n;; ?field-body refine\n(x-part buf pos end t)\n;; spawn\n"
+        "(def-shell x-part [buf: bytes pos: int end: int t: int] -> int (pre true) "
+        "(post (= result -2)) ?x-part-body)\n")
+    assert ratchet.exempt("y4m-hdr.x-part", tmp_path)
+    assert not ratchet.exempt("y4m-hdr.x-part", tmp_path / "nowhere")
+    fails, _ = ratchet.check_classes({"y4m-hdr.is-digit": "shape-verified"}, {}, {"y4m-hdr"})
+    assert any(f.startswith("y4m-hdr.is-digit:") for f in fails), fails
+
+
+def _build(lib: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["sh", str(lib / "build.sh"), *args], capture_output=True, text=True,
+                          timeout=3 * TIMEOUT_S)
+
+
+@needs_solver
+def test_h7_build_sh_stage_y4m_checks_classes(tmp_path):
+    """H7. `build.sh --stage y4m` passes on a copy, with the y4m-hdr class
+    lines and no --require-covered run; with is-digit's post weakened in the
+    skeleton, the root module and CONTRACTS.md (so the contracts still
+    match), it exits 1 naming y4m-hdr.is-digit."""
+    lib = _repo_copy(tmp_path / "image")
+    ok = _build(lib, "--stage", "y4m")
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "y4m-hdr.is-digit covered" in ok.stdout and "y4m-hdr.field shape-verified" in ok.stdout
+    assert "verify: y4m-hdr" in ok.stdout and "verify: px" not in ok.stdout
+    post = "(post (= result (and (>= b 48) (<= b 57))))"
+    weak = "(post (or result (not result)))"
+    for f in ("holed/y4m-hdr.llmll", "y4m-hdr.llmll"):
+        _edit(lib / f, post, weak)
+    # Only y4m-hdr's is-digit: pnmhdr.is-digit has the same post.
+    c = (lib / "CONTRACTS.md").read_text()
+    k = c.index("## y4m-hdr\n")
+    k = c.index("- post: `(= result (and (>= b 48) (<= b 57)))`", k)
+    (lib / "CONTRACTS.md").write_text(c[:k] + "- post: `(or result (not result))`"
+                                      + c[k + len("- post: `(= result (and (>= b 48) (<= b 57)))`"):])
+    bad = _build(lib, "--stage", "y4m")
+    assert bad.returncode == 1, bad.stdout + bad.stderr
+    assert "classify: y4m-hdr.is-digit is shape-verified, want covered" in bad.stdout, bad.stdout
+
+
+@needs_solver
+def test_h8_apply_checks_text_against_ast(tmp_path, monkeypatch, capsys):
+    """H8. `apply` refuses a generated text that does not emit the patched
+    JSON-AST: with the text renderer dropping the last body's final
+    character, apply y4m-hdr exits 1 and says so."""
+    d = _hole_copy(tmp_path / "lib")
+    orig = holes.render_module
+
+    def bad(skeleton, entries):
+        entries = [dict(e) for e in entries]
+        entries[-1]["body"] = entries[-1]["body"][:-1]
+        return orig(skeleton, entries)
+
+    monkeypatch.setattr(holes, "render_module", bad)
+    capsys.readouterr()
+    rc = holes.main(["--dir", str(d), "apply", "y4m-hdr", str(tmp_path / "W")])
+    err = capsys.readouterr().err
+    assert rc == 1 and "generated text differs from the patched JSON-AST" in err, err
+
+
+@needs_solver
+def test_h9_build_sh_refill_replays(tmp_path):
+    """H9. `build.sh --refill --stage y4m` on a copy with one body of
+    y4m-hdr.llmll changed exits non-zero and names y4m-hdr before any
+    verify line."""
+    lib = _repo_copy(tmp_path / "image")
+    _change_is_digit_body(lib / "y4m-hdr.llmll")
+    p = _build(lib, "--refill", "--stage", "y4m")
+    out = p.stdout + p.stderr
+    assert p.returncode != 0, out
+    assert "refill y4m-hdr" in p.stderr, out
+    assert "verify:" not in p.stdout, out
+
+
+@pytest.fixture(scope="module")
+def hdr_mutants(tmp_path_factory):
+    """One mutants.py run (A2): the default selection of the six y4m-hdr
+    kernels and every split function, in a copy; the parsed mutants.jsonl."""
+    t = tmp_path_factory.mktemp("hdr-mutants")
+    lib = _repo_copy(t / "lib")
+    only = [f"y4m-hdr.{f}" for f in HDR_KERNELS] + [f"y4m-hdr.{f}" for f in holes.splits(IMAGE, "y4m-hdr")]
+    p = subprocess.run(["python3", "-I", str(lib / "tools" / "mutants.py"), "--dir", str(lib),
+                        "--work", str(t / "w"), "--only", *only, "y4m-hdr"],
+                       capture_output=True, text=True, timeout=12 * TIMEOUT_S)
+    assert p.returncode in (0, 1), p.stdout + p.stderr
+    recs = _log(t / "w" / "mutants.jsonl")
+    equiv = set(mutants.equivalents(IMAGE / "EQUIVALENT.md"))
+    return recs, equiv
+
+
+def _mutants_of(recs, equiv, name: str) -> None:
+    mine = [r for r in recs if f"{r['module']}.{r['function']}" == name]
+    assert any(r["outcome"] == "refuted" for r in mine), (name, mine)
+    alarm = [r for r in mine if r["outcome"] == "verified" and (name, r["source"]) not in equiv]
+    assert not alarm, alarm
+
+
+@needs_solver
+@pytest.mark.parametrize("fn", HDR_KERNELS)
+def test_m1_each_y4m_hdr_kernel_has_a_refuted_mutant(fn, hdr_mutants):
+    """M1. Each y4m-hdr kernel has a refuted mutant, and no verified mutant
+    that EQUIVALENT.md does not list."""
+    recs, equiv = hdr_mutants
+    _mutants_of(recs, equiv, f"y4m-hdr.{fn}")
+
+
+@needs_solver
+def test_m1s_covered_split_functions_have_a_refuted_mutant(hdr_mutants):
+    """M1s. The same for every split function classify gives covered (none
+    when no split is covered)."""
+    recs, equiv = hdr_mutants
+    for name in sorted({f"{r['module']}.{r['function']}" for r in recs if r.get("class") == "covered"}
+                       - {f"y4m-hdr.{f}" for f in HDR_KERNELS}):
+        _mutants_of(recs, equiv, name)
