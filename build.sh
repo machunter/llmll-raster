@@ -11,7 +11,11 @@
 #   ./build.sh --stage 5   the PNM codec (pnmhdr, level L1; pnm, level L2)
 #                          and the main shell; builds main and cross-checks
 #                          it against tools/ref.py on samples/ and on the
-#                          hostile headers (edge cases 1, 8 and 9)
+#                          hostile headers (edge cases 1, 8 and 9); then
+#                          the video shell (the Y4M commands), built and
+#                          checked against ffmpeg (tools/y4mff.py exe;
+#                          skipped with a message when ffmpeg is not on
+#                          PATH, an error when CI is set)
 #   ./build.sh --stage y4m the Y4M modules only: the header scans (y4m-hdr,
 #                          level L1) and the codec (y4m, level L2), then the
 #                          round-trip properties (y4mprops.llmll, llmll
@@ -40,7 +44,9 @@
 #   level 0: px geom
 #   level 1: at-px at-flip at-crop at-resize at-blur pnmhdr y4m-hdr
 #   level 2: ops pnm y4m
-#   shell:   main
+#   shell:   main, then video (the Y4M commands; a program apart from main
+#            because a build's top-level names share one scope, LLMLL.md 8.5,
+#            and the PNM and Y4M codecs share names)
 # The at generators are five modules so each verifies within the default
 # solver limits; no solver limit is raised here (plan amendment 2026-11-30),
 # except the modules listed in solver-limits.txt (at-resize only).
@@ -244,5 +250,25 @@ sys.exit(1 if bad or missing or not any(k.startswith("main.") for k in got) else
     for f in samples/*; do cmp "$f" "work/samples/$(basename "$f")"; done
     python3 -I tools/ref.py check "$EXE" samples work/cross
     python3 -I tools/ref.py edgecheck "$EXE" work/edge
+    # The second shell, video (the Y4M commands; it imports y4m-hdr and y4m
+    # only): verified after y4m, every function shell, then built.
+    echo "verify: video"
+    ( cd work/build && /usr/bin/time -p "$LLMLL" verify --trust-report --determinacy video.llmll )
+    python3 -I tools/classify.py --require-class shell video
+    echo "build: video"
+    rm -rf work/video-build
+    ( cd work/build && /usr/bin/time -p "$LLMLL" build video.llmll -o ../video-build )
+    VIDEO_EXE=$(cd work/video-build && stack path --local-install-root)/bin/video
+    echo "executable: $VIDEO_EXE"
+    # The Y4M commands end to end: y4m-frame, y4m-luma and y4m-encode of the
+    # video executable against ffmpeg (skipped with a message when ffmpeg is
+    # not on PATH, an error when CI is set).
+    if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+      rm -rf work/y4mff-exe
+      python3 -I tools/y4mff.py exe "$VIDEO_EXE" work/y4mff-exe
+    else
+      echo "y4mff: exe skipped: no ffmpeg on PATH"
+      if [ -n "$CI" ]; then exit 1; fi
+    fi
     ;;
 esac

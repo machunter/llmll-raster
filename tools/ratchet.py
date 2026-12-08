@@ -37,7 +37,9 @@ an exact post of a decoder would also call an imported `def` in a post
 library module. A function split from a hole by the hole workflow (`tools/holes.py splits`,
 read from `fills/<module>.sexp` of the source directory) takes its parent's
 exemption: the split part of an F1 driver is F1 too. `ops` is outside the
-target and `main` is the shell. A new function of `pnm` or `y4m` is exempt; a new
+target and `main` is the shell; `video` (IMAGE-LIB-2, amendment A10) is the
+second shell, the Y4M commands, apart from `main` because a build's top-level
+names share one scope (LLMLL.md 8.5). A new function of `pnm` or `y4m` is exempt; a new
 function anywhere else outside `ops` must be covered, or listed here by a
 reviewed edit.
 
@@ -67,8 +69,9 @@ HERE = Path(__file__).resolve().parent.parent
 # Sources in DIR that are not library modules: the PBT properties of step 4
 # and, IMAGE-LIB-2, the y4m round-trip properties.
 NOT_LIBRARY = {"props", "y4mprops"}
-# Outside the covered target: ops (L2, shape-verified by design) and main (shell).
-OUTSIDE = {"ops", "main"}
+# Outside the covered target: ops (L2, shape-verified by design), main (shell)
+# and, IMAGE-LIB-2, video (the second shell, the Y4M commands).
+OUTSIDE = {"ops", "main", "video"}
 # F1 and the 2026-11-30 amendment: exempt from the covered target.
 F1_MODULES = {"pnm", "y4m"}
 F1_FUNCTIONS = {"pnmhdr.skip-ws", "pnmhdr.num-end", "pnmhdr.num-val", "at-blur.blur-at",

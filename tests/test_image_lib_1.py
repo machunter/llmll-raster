@@ -1365,13 +1365,21 @@ Y4M_FUNCTIONS = ("y4m-w", "y4m-h", "y4m-fn", "y4m-fd", "header-end", "frame-coun
                  "frame", "luma", "dec", "frames-out", "encode")
 
 
+# IMAGE-LIB-2 step 6 (amendment A10): the functions of video.llmll, the second
+# shell (the Y4M commands), every one def-shell and classified shell.
+VIDEO_FUNCTIONS = ("st-phase", "st-args", "st-msg", "mk", "arg", "usage", "op-argc", "nat-arg",
+                   "args-problem", "y4m-problem", "y4m-encode-problem", "y4m-process", "fail", "step",
+                   "finished?", "exit-code", "report")
+
+
 def _pending_baseline() -> dict[str, tuple[str, ...]]:
     """IMAGE-LIB-2 (plan decision 4): the functions of the Y4M modules that
     exist, with the classes R1 accepts, while COVERED.json waits for the last
     step. The 13 y4m-hdr functions and the 12 y4m functions (all
     shape-verified, F1) have literal classes; a split function
-    (tools/holes.py splits) is covered or shape-verified. Step 7 lists them in
-    COVERED.json and removes this function."""
+    (tools/holes.py splits) is covered or shape-verified. Every function of
+    video.llmll (the second shell, the Y4M commands, amendment A10) is shell.
+    Step 7 lists them in COVERED.json and removes this function."""
     if not (IMAGE / "y4m-hdr.llmll").exists():
         return {}
     sys.path.insert(0, str(IMAGE_TOOLS))
@@ -1382,6 +1390,8 @@ def _pending_baseline() -> dict[str, tuple[str, ...]]:
     if (IMAGE / "y4m.llmll").exists():
         out.update({f"y4m.{f}": ("shape-verified",) for f in Y4M_FUNCTIONS})
         out.update({f"y4m.{f}": ("covered", "shape-verified") for f in holes.splits(IMAGE, "y4m")})
+    if (IMAGE / "video.llmll").exists():
+        out.update({f"video.{f}": ("shell",) for f in VIDEO_FUNCTIONS})
     return out
 
 
@@ -1416,7 +1426,7 @@ def test_r1_the_ratchet_passes_on_the_tree(tmp_path):
     covered = sorted(k for k, v in base.items() if v == "covered")
     assert len(covered) == 22
     assert f"ratchet: {22 + len(pend_cov)} covered of {len(base) + len(pending)} functions classified" in p.stdout
-    assert not any(k.startswith(("ops.", "pnm.", "main.", "at-blur.")) for k in covered)
+    assert not any(k.startswith(("ops.", "pnm.", "main.", "video.", "at-blur.")) for k in covered)
     assert json.loads((IMAGE / "RATE.json").read_text())["mode"] == "first 8 per covered function"
     assert "Result: passed" in md.read_text()
 

@@ -11,6 +11,8 @@ Design: https://github.com/machunter/llmll/blob/main/docs/design/image-library-p
   streams), the stub of the image executable's Y4M commands
   (tests/fixtures/image_lib_2/ffstub.py), the header-level SENTINELS table
   and the CI check that ffmpeg is installed.
+* E cells: video.llmll, the second shell (the Y4M commands y4m-frame,
+  y4m-luma and y4m-encode), built and checked end to end with ffmpeg.
 
 Every cell works in its own temporary folder: no sidecar, `work/` or
 `.ast.json` lands in the repository. A cell that runs llmll needs a built
@@ -1666,3 +1668,241 @@ def test_y12_contracts_read_a_sized_split_return(tmp_path):
           "(def-shell dec-zero9 [n: int] [m: int] -> bytes[9]")
     with pytest.raises(ValueError, match="dec-zero9: expected one parameter list"):
         contracts.split_contracts(d, "y4m")
+
+
+
+# ---------------------------------------------------------------------------
+# Step 6 (the E cells): the Y4M commands of the second shell (video.llmll:
+# y4m-frame, y4m-luma, y4m-encode; amendment A10: apart from main, because a
+# build's top-level names share one scope, LLMLL.md 8.5), checked end to end
+# with ffmpeg. video is built once (video_built): a copy of y4m_built (y4m-hdr
+# and y4m verified) with video.llmll, verified, then `llmll build video.llmll`
+# (amendment A4: not a full build.sh).
+
+VIDEO_USAGE = ("usage: video y4m-frame IN OUT K\n"
+               "       video y4m-luma IN OUT K\n"
+               "       video y4m-encode IN OUT W H RN RD")
+
+
+@pytest.fixture(scope="module")
+def video_built(tmp_path_factory, y4m_built):
+    """The built video executable: y4m_built plus video.llmll, video verified
+    and built."""
+    t = tmp_path_factory.mktemp("video")
+    src = shutil.copytree(y4m_built, t / "src")
+    shutil.copy(IMAGE / "video.llmll", src / "video.llmll")
+    p = subprocess.run([*holes.llmll_cmd(), "verify", "--trust-report", "video.llmll"],
+                       cwd=src, capture_output=True, text=True, timeout=3 * TIMEOUT_S)
+    assert p.returncode == 0, p.stdout + p.stderr
+    out = t / "video-build"
+    p = subprocess.run([*holes.llmll_cmd(), "build", "video.llmll", "-o", str(out)], cwd=src,
+                       capture_output=True, text=True, timeout=6 * TIMEOUT_S)
+    assert p.returncode == 0, p.stdout + p.stderr
+    root = subprocess.run(["stack", "path", "--local-install-root"], cwd=out,
+                          capture_output=True, text=True, check=True).stdout.strip()
+    exe = Path(root) / "bin" / "video"
+    assert exe.exists(), exe
+    return exe
+
+
+def _sentinel_bytes(row: str) -> bytes:
+    (data,) = [d for n, d, _, _ in SENTINELS if n.startswith(row + " ")]
+    return data
+
+
+def _run_exe(exe: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([str(exe), *args], capture_output=True, text=True, timeout=TIMEOUT_S)
+
+
+@needs_solver
+@needs_ffmpeg
+def test_e1_shell_round_trips_through_ffmpeg(video_built, tmp_path):
+    """E1. `y4mff.py exe VIDEO WORK` on the built video: y4m-frame and
+    y4m-luma of every frame of every ffmpeg stream equal ffmpeg's planes, an
+    index one past the end is refused with no OUT, and y4m-encode's output
+    decodes (by ffmpeg) to its input: exit 0, `y4mff: exe: M of M the same`."""
+    p = _tool("y4mff.py", "exe", str(video_built), str(tmp_path / "w"))
+    assert p.returncode == 0, p.stdout + p.stderr
+    m = re.search(r"^y4mff: exe: (\d+) of (\d+) the same$", p.stdout, re.M)
+    assert m and m.group(1) == m.group(2) and int(m.group(2)) > 0, p.stdout
+
+
+@needs_solver
+def test_e2_shell_reports_sentinels_and_writes_nothing(video_built, tmp_path):
+    """E2. A decode sentinel is reported as `IN: <message>` (exit 1, no OUT):
+    T01 (bad magic, -1) and T15 (declared larger than the file, -9). y4m-encode
+    refuses, with no OUT, a 5-byte input of 2x2 frames (fs = 6) and a W of 0."""
+    cases = [
+        (["y4m-frame"], _sentinel_bytes("T01"), ["0"], "{IN}: not a YUV4MPEG2 stream"),
+        (["y4m-frame"], _sentinel_bytes("T15"), ["0"], "{IN}: not a whole number of frames"),
+        (["y4m-encode"], bytes(5), ["2", "2", "25", "1"],
+         "y4m-encode: the input is not a whole number of W x H 4:2:0 frames"),
+        (["y4m-encode"], bytes(6), ["0", "2", "25", "1"], "y4m-encode: W, H, RN and RD must be in 1..999999999"),
+    ]
+    for i, (op, data, rest, want) in enumerate(cases):
+        src, out = tmp_path / f"in{i}", tmp_path / f"out{i}"
+        src.write_bytes(data)
+        p = _run_exe(video_built, *op, str(src), str(out), *rest)
+        assert p.returncode == 1, (i, p.stdout, p.stderr)
+        assert p.stderr.strip() == want.format(IN=str(src)), (i, p.stderr)
+        assert not out.exists(), i
+
+
+@needs_solver
+def test_e3_usage_names_the_y4m_commands(video_built):
+    """E3. video with no arguments: exit 1 and its usage, VIDEO_USAGE (3
+    lines), which names y4m-frame, y4m-luma and y4m-encode."""
+    assert len(VIDEO_USAGE.splitlines()) == 3
+    assert all(f"video {c} " in VIDEO_USAGE for c in ("y4m-frame", "y4m-luma", "y4m-encode"))
+    p = _run_exe(video_built)
+    assert p.returncode == 1, p.stdout + p.stderr
+    assert p.stderr.strip() == VIDEO_USAGE
+    assert not p.stdout
+
+
+def test_e4_build_sh_runs_the_end_to_end_check():
+    """E4 (static, no solver). build.sh's main block verifies, class-checks
+    (shell) and builds video, then runs `tools/y4mff.py exe "$VIDEO_EXE"` on
+    the video executable (not main), guarded by ffmpeg on PATH, an error under
+    CI otherwise. video is a shell: every function is def-shell, and main.llmll
+    imports neither Y4M module."""
+    text = (IMAGE / "build.sh").read_text()
+    start = text.index('  *" main "*)')
+    block = text[start:text.index("\n    ;;", start)]
+    call = 'tools/y4mff.py exe "$VIDEO_EXE"'
+    assert call in block, block
+    assert 'tools/y4mff.py exe "$EXE"' not in block
+    i = block.index(call)
+    assert 'VIDEO_EXE=$(cd work/video-build && stack path --local-install-root)/bin/video' in block
+    order = ['echo "build: main"', "tools/ref.py edgecheck", "verify --trust-report --determinacy video.llmll",
+             "tools/classify.py --require-class shell video", "build video.llmll -o ../video-build"]
+    at = [block.index(x) for x in order]
+    assert at == sorted(at) and at[-1] < i, at
+    assert 'if [ -n "$CI" ]; then exit 1; fi' in block[i:]
+    (m,) = [f for f in sexp.parse((IMAGE / "video.llmll").read_text()) if f and f[0] == "module"]
+    defs = [f for f in m[2:] if isinstance(f, list) and f and f[0] in ("def", "def-shell")]
+    assert defs and {f[0] for f in defs} == {"def-shell"}
+    imports = {f[1] for f in m[2:] if isinstance(f, list) and f and f[0] == "import"}
+    assert {"y4m-hdr", "y4m"} <= imports and not imports & {"pnm", "pnmhdr", "ops"}, imports
+    main_text = (IMAGE / "main.llmll").read_text()
+    assert "(import y4m" not in main_text and "y4m-" not in main_text
+
+
+@needs_solver
+def test_e5_video_refuses_bad_arguments_with_its_usage(video_built, tmp_path):
+    """E5. video's own argument checks (the L25 of main, for video): an
+    unknown op prints the usage, a wrong argument count names the op and
+    prints the usage, a K that is not a non-negative integer is refused; each
+    exits 1 and writes no OUT."""
+    src, out = tmp_path / "in", tmp_path / "out"
+    src.write_bytes(bytes(6))
+    nonneg = ": numeric arguments must be non-negative integers"
+    cases = [
+        (["invert", str(src), str(out)], VIDEO_USAGE),
+        (["y4m-frame", str(src), str(out)], "y4m-frame: wrong number of arguments\n" + VIDEO_USAGE),
+        (["y4m-encode", str(src), str(out), "2", "2", "25"], "y4m-encode: wrong number of arguments\n" + VIDEO_USAGE),
+        (["y4m-luma", str(src), str(out), "-1"], "y4m-luma" + nonneg),
+        (["y4m-encode", str(src), str(out), "2", "x", "25", "1"], "y4m-encode" + nonneg),
+    ]
+    for args, want in cases:
+        p = _run_exe(video_built, *args)
+        assert p.returncode == 1, (args, p.stdout, p.stderr)
+        assert p.stderr.strip() == want, (args, p.stderr)
+        assert not out.exists(), args
+
+
+# Proposed by the step-6 adversary (attempt 2). Append these cells to
+# tests/test_image_lib_2.py after the E cells: they use its `video_built`
+# fixture, `_sentinel_bytes`, `_run_exe` and `needs_solver`, and keep these
+# names. They pin, end to end, every branch of video.llmll whose wrong
+# behaviour the E cells do not see (the class: a shell branch reached only by
+# an input the E cells never send).
+
+# The y4m sentinel each SENTINELS row gives at frame index k, and the message
+# video prints for it (plan step 6, y4m-problem). Row, k, code.
+ADV6_SENTINEL_CODES = [
+    ("T01", 0, -1), ("T02", 0, -2), ("T03", 0, -2), ("T04", 0, -3), ("T05", 0, -3),
+    ("T07", 0, -4), ("T08", 0, -5), ("T09", 0, -6), ("T10", 0, -6), ("T11", 0, -6),
+    ("T12", 0, -7), ("T13", 0, -7), ("T14", 0, -8), ("T15", 0, -9), ("T16", 0, -9),
+    ("T17", 1, -10), ("T18", 0, -11), ("T19", 0, -11), ("T20", 0, -10), ("T22", 0, -7),
+]
+ADV6_MESSAGES = {
+    -1: "not a YUV4MPEG2 stream", -2: "malformed YUV4MPEG2 header",
+    -3: "a header number has more than 9 digits", -4: "no W or no H in the header",
+    -5: "the width or the height is 0", -6: "bad or missing frame rate F",
+    -7: "not 4:2:0 (C must start with 420)",
+    -8: "the frame size is above the cap of 268435456 bytes",
+    -9: "not a whole number of frames", -10: "frame index out of range",
+    -11: "bad frame marker (only FRAME LF is supported)",
+}
+
+
+@needs_solver
+def test_adv6_video_reports_every_sentinel_for_frame_and_luma(video_built, tmp_path):
+    """Every y4m sentinel -1..-11, through both y4m-frame and y4m-luma: exit 1,
+    stderr `IN: <message>`, no OUT. Kills a wrong or missing y4m-problem arm
+    and a luma branch that skips the frame-start check."""
+    assert {c for _, _, c in ADV6_SENTINEL_CODES} == set(ADV6_MESSAGES)
+    for row, k, code in ADV6_SENTINEL_CODES:
+        src = tmp_path / f"{row}.y4m"
+        src.write_bytes(_sentinel_bytes(row))
+        for op in ("y4m-frame", "y4m-luma"):
+            out = tmp_path / f"{row}.{op}.out"
+            p = _run_exe(video_built, op, str(src), str(out), str(k))
+            assert p.returncode == 1, (row, op, p.stdout, p.stderr)
+            assert p.stderr.strip() == f"{src}: {ADV6_MESSAGES[code]}", (row, op, p.stderr)
+            assert not out.exists(), (row, op)
+
+
+@needs_solver
+def test_adv6_video_encode_checks_every_number_range(video_built, tmp_path):
+    """y4m-encode refuses 0 and 1000000000 in each of W, H, RN, RD (exit 1, the
+    range message, no OUT) and accepts 999999999 in each (an empty input is a
+    whole number of frames). Kills a dropped conjunct of y4m-encode-problem."""
+    src = tmp_path / "empty"
+    src.write_bytes(b"")
+    want = "y4m-encode: W, H, RN and RD must be in 1..999999999"
+    for i in range(4):
+        for bad in ("0", "1000000000"):
+            nums = ["1", "1", "1", "1"]
+            nums[i] = bad
+            out = tmp_path / f"out{i}{bad}"
+            p = _run_exe(video_built, "y4m-encode", str(src), str(out), *nums)
+            assert p.returncode == 1, (nums, p.stdout, p.stderr)
+            assert p.stderr.strip() == want, (nums, p.stderr)
+            assert not out.exists(), nums
+        nums = ["1", "1", "1", "1"]
+        nums[i] = "999999999"
+        out = tmp_path / f"ok{i}"
+        p = _run_exe(video_built, "y4m-encode", str(src), str(out), *nums)
+        assert p.returncode == 0, (nums, p.stdout, p.stderr)
+        w, h, rn, rd = nums
+        assert out.read_bytes() == f"YUV4MPEG2 W{w} H{h} F{rn}:{rd}\n".encode(), nums
+
+
+@needs_solver
+def test_adv6_video_refuses_signs_and_io_faults(video_built, tmp_path):
+    """A sign, a hex form or a leading space in any numeric argument is refused (nat-arg's digits-only
+    check), and a missing IN exits 1 with `video: ` and no OUT (the RErr arm)."""
+    src = tmp_path / "in"
+    src.write_bytes(bytes(6))
+    nonneg = ": numeric arguments must be non-negative integers"
+    # string-to-int is Haskell `reads`: it accepts `0x2`, ` 2` and `-0`; only nat-arg's `^[0-9]+$` refuses them.
+    for i in range(4):
+        for tok in ("+2", "0x2", " 2", "-0"):
+            nums = ["2", "2", "25", "1"]
+            nums[i] = tok
+            out = tmp_path / f"s{i}"
+            p = _run_exe(video_built, "y4m-encode", str(src), str(out), *nums)
+            assert p.returncode == 1 and p.stderr.strip() == "y4m-encode" + nonneg, (nums, p.stderr)
+            assert not out.exists()
+    for tok in ("0x0", " 0", "-0"):
+        out = tmp_path / "k"
+        p = _run_exe(video_built, "y4m-frame", str(src), str(out), tok)
+        assert p.returncode == 1 and p.stderr.strip() == "y4m-frame" + nonneg, (tok, p.stderr)
+        assert not out.exists()
+    out = tmp_path / "o"
+    p = _run_exe(video_built, "y4m-luma", str(tmp_path / "nosuch"), str(out), "0")
+    assert p.returncode == 1, (p.stdout, p.stderr)
+    assert p.stderr.startswith("video: "), p.stderr
+    assert not p.stdout and not out.exists()
