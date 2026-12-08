@@ -1,11 +1,23 @@
 """Check that each library function's `pre` and `post` match CONTRACTS.md.
 
-    python3 -I tools/contracts.py [--dir DIR] [--contracts FILE] [MODULE ...]
+    python3 -I tools/contracts.py [--dir DIR] [--contracts FILE] [--holed] [MODULE ...]
 
 Every module with a `## <module>` section in the contracts file is checked,
 or only the MODULEs named. Each module is read through the compiler's own
 parse: `llmll build DIR/<module>.llmll --emit -o TMP` writes its JSON-AST, and
 every check below reads that JSON-AST, not the source text.
+
+A module built through the hole workflow (IMAGE-LIB-2, tools/holes.py) has a
+skeleton `DIR/holed/<module>.llmll` whose bodies are typed holes. With
+`--holed`, every module is read from `DIR/holed/<module>.llmll` (the skeleton
+must match the contracts file before any hole is filled). Without it, a
+module whose `DIR/<module>.llmll` does not exist yet is read from
+`DIR/holed/<module>.llmll` when that exists; when neither exists it is a read
+error naming both paths. A function of `DIR/<module>.llmll` that
+`holes.splits(DIR, module)` lists (a split function, spawned by `llmll
+refine`) is not in the contracts file: its sig, `pre` and `post` are matched
+against its `def-shell` form in `DIR/fills/<module>.sexp` instead, and the
+final count includes it.
 
 For each module, the `def`s and `def-shell`s of the JSON-AST and the `###`
 entries of its section must be the same set, and each `pre` and `post` must
@@ -50,6 +62,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import holes  # noqa: E402
 import sexp  # noqa: E402
 
 HERE = Path(__file__).resolve().parent.parent
@@ -163,9 +176,24 @@ def render(node) -> str:
 BUILTIN = re.compile(r"^(int|bool|bytes|bytes\[[0-9]+\])$")
 
 
-def emit(src_dir: Path, mod: str) -> list[dict]:
-    """The statements of `src_dir/<mod>.llmll`, as the compiler parses them."""
-    path = src_dir / f"{mod}.llmll"
+def source(src_dir: Path, mod: str, holed: bool) -> Path:
+    """The file `mod` is read from: `src_dir/holed/<mod>.llmll` with
+    `holed`; else `src_dir/<mod>.llmll`, or the skeleton when that is
+    missing."""
+    root, skel = src_dir / f"{mod}.llmll", src_dir / "holed" / f"{mod}.llmll"
+    if holed:
+        if not skel.exists():
+            raise ValueError(f"{mod}: no {skel}")
+        return skel
+    if root.exists():
+        return root
+    if skel.exists():
+        return skel
+    raise ValueError(f"{mod}: neither {root} nor {skel} exists")
+
+
+def emit(path: Path, mod: str) -> list[dict]:
+    """The statements of the source `path` of `mod`, as the compiler parses them."""
     if not path.exists():
         raise ValueError(f"{mod}: no {path}")
     # The compiler merges every (module ...) form of a file into one module
@@ -270,16 +298,57 @@ def _named(ty) -> set[str]:
     return out
 
 
-def check(src_dir: Path, contracts: dict, modules: list[str]) -> list[str]:
+def split_contracts(src_dir: Path, mod: str) -> dict[str, dict]:
+    """{split function: {'pre', 'post', 'sig'}} from its def-shell form in
+    `src_dir/fills/<mod>.sexp`, as canonical text."""
+    out: dict[str, dict] = {}
+    for fn, form in holes.spawn_forms(src_dir, mod).items():
+        # The parameter list is the one bracket list before `->`; the return
+        # type is the form after `->`, with a following `[n]` when sized
+        # (`bytes[9]` reads as the atom `bytes` and the list `[9]`).
+        items = list(form)
+        arrow = next((k for k, x in enumerate(items) if k >= 2 and x == "->"), None)
+        params = [x for x in items[2:arrow] if isinstance(x, sexp.Lst) and x.bracket]
+        if arrow is None or len(params) != 1:
+            raise ValueError(f"fills/{mod}.sexp: {fn}: expected one parameter list")
+        i = arrow - 1
+        if items[i] is not params[0] or len(form) < i + 3:
+            raise ValueError(f"fills/{mod}.sexp: {fn}: no return type")
+        ret, rest = sexp.show(form[i + 2]), i + 3
+        if isinstance(form[i + 2], str) and len(form) > rest \
+                and isinstance(form[rest], sexp.Lst) and form[rest].bracket:
+            ret, rest = ret + sexp.show(form[rest]), rest + 1
+        entry = {"pre": None, "post": None,
+                 "sig": f"{sexp.show(params[0])} -> {ret}"}
+        seen = set()
+        for part in form[rest:]:
+            if isinstance(part, sexp.Lst) and not part.bracket and part and part[0] in ("pre", "post"):
+                if part[0] in seen or len(part) != 2:
+                    raise ValueError(f"fills/{mod}.sexp: {fn}: {part[0]} given twice or not one clause")
+                seen.add(part[0])
+                entry[part[0]] = sexp.show(part[1])
+        out[fn] = entry
+    return out
+
+
+def check(src_dir: Path, contracts: dict, modules: list[str], holed: bool = False) -> list[str]:
     errors: list[str] = []
     for mod in modules:
         if mod not in contracts:
             errors.append(f"{mod}: no section in the contracts file")
             continue
-        want, listed = contracts[mod]["fns"], contracts[mod]["types"]
+        want, listed = dict(contracts[mod]["fns"]), contracts[mod]["types"]
+        path = source(src_dir, mod, holed)
+        if path == src_dir / f"{mod}.llmll":
+            split = split_contracts(src_dir, mod)
+            for fn in sorted(set(split) & set(want)):
+                errors.append(f"{mod}.{fn}: a split function in fills/{mod}.sexp has a name of the contracts file")
+            want.update({fn: c for fn, c in split.items() if fn not in want})
+        else:
+            split = {}
         have: dict[str, dict] = {}
         decls: dict[str, dict] = {}
-        for st in emit(src_dir, mod):
+        for st in emit(path, mod):
             k = st.get("kind") if isinstance(st, dict) else None
             if k in FN_KINDS:
                 if st["name"] in have:
@@ -292,7 +361,8 @@ def check(src_dir: Path, contracts: dict, modules: list[str]) -> list[str]:
             elif k not in OTHER_KINDS:
                 raise ValueError(f"{mod}.llmll: a statement of kind {k!r}, which this check does not read")
         for fn in sorted(set(want) - set(have)):
-            errors.append(f"{mod}.{fn}: in the contracts file, not in {mod}.llmll")
+            where = f"fills/{mod}.sexp" if fn in split else "the contracts file"
+            errors.append(f"{mod}.{fn}: in {where}, not in {path.name}")
         for fn in sorted(set(have) - set(want)):
             errors.append(f"{mod}.{fn}: in {mod}.llmll, not in the contracts file")
         for fn in sorted(have):
@@ -312,13 +382,15 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--dir", type=Path, default=HERE, help="the directory holding the .llmll sources")
     ap.add_argument("--contracts", type=Path, default=None, help="default: DIR/CONTRACTS.md")
+    ap.add_argument("--holed", action="store_true",
+                    help="read every module from DIR/holed/<module>.llmll (the hole-workflow skeleton)")
     ap.add_argument("modules", nargs="*")
     a = ap.parse_args(argv)
     cpath = a.contracts or a.dir / "CONTRACTS.md"
     try:
         contracts = read_contracts(cpath)
         modules = a.modules or list(contracts)
-        errors = check(a.dir, contracts, modules)
+        errors = check(a.dir, contracts, modules, a.holed)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
         print(f"contracts: {e}", file=sys.stderr)
         return 2
@@ -328,6 +400,8 @@ def main(argv: list[str]) -> int:
         print(f"contracts: {len(errors)} mismatch(es)")
         return 1
     n = sum(len(contracts[m]["fns"]) for m in modules)
+    if not a.holed:  # the split functions, matched against fills/<m>.sexp
+        n += sum(len(holes.splits(a.dir, m)) for m in modules if (a.dir / f"{m}.llmll").exists())
     print(f"contracts: {n} functions in {len(modules)} modules match")
     return 0
 

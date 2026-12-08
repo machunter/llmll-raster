@@ -6,17 +6,20 @@
     "when a run of the same mode has refuted / non_equivalent below this. Resource-limit stops",
     "count against the rate and move with machine load (R6); the counts trace a fall to them.",
     "Measured 2026-12-04, llmll 0.43.0, z3 4.15.4, load about 6, 1388 s, 3 jobs. Step 6 measured",
-    "164/170 (3 resource-limit) and 161/167 (6) on the same tree; this run had 10."
+    "164/170 (3 resource-limit) and 161/167 (6) on the same tree; this run had 10.",
+    "IMAGE-LIB-2 step 7: re-measured with the 8 covered Y4M functions (6 y4m-hdr kernels, y4m's",
+    "hdr-byte and size-code; all 64 of their mutants refuted). Measured 2026-12-07, llmll 0.45.0,",
+    "z3 4.15.4, load about 2 to 4, 573 s, 3 jobs, 240 mutants, 0 resource-limit."
   ],
   "mode": "first 8 per covered function",
-  "refuted": 156,
-  "non_equivalent": 167,
+  "refuted": 230,
+  "non_equivalent": 231,
   "equivalent": 8,
-  "rate": 0.9341,
+  "rate": 0.9957,
   "covered": {
-    "refuted": 156,
+    "refuted": 230,
     "fallback": 1,
-    "resource-limit": 10,
+    "resource-limit": 0,
     "verified": 8,
     "dropped": 1
   }

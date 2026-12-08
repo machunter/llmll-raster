@@ -1,0 +1,161 @@
+;; IMAGE-LIB-2, the second shell: the video (Y4M) command line.
+;;
+;;   video y4m-frame  IN OUT K           IN a Y4M stream; OUT the raw 4:2:0
+;;                                       payload of frame K
+;;   video y4m-luma   IN OUT K           IN a Y4M stream; OUT the Y plane of
+;;                                       frame K
+;;   video y4m-encode IN OUT W H RN RD   IN whole W x H 4:2:0 frame payloads;
+;;                                       OUT a Y4M stream at RN:RD frames/s
+;;
+;; Y4M is YUV4MPEG2, 4:2:0, 8-bit, FRAME LF markers only (y4m-hdr, y4m). The
+;; built executable is named after this module (`video`). It is a program apart
+;; from `main` because a build's top-level names share one scope (LLMLL.md
+;; §8.5) and the PNM and Y4M codecs share names (llmll roadmap MOD-3).
+;;
+;; def-shell only (Part A, module table: the shell is counted apart). It reads
+;; IN whole as bytes, decodes it with y4m (every header fault is a sentinel,
+;; reported here as a message, exit 1, and no OUT is written), or encodes it,
+;; and writes OUT whole. A def-shell call checks the `pre` of each y4m function
+;; at run time, which --contracts never strips.
+;;
+;; A `cli` loop over the Command/Response model. State = (phase, (args, msg)):
+;;   phase 0 want args  -> RList args : check them, read IN as bytes
+;;   phase 1 reading IN -> RBytes buf : decode or encode, write OUT
+;;   phase 2 writing    -> RNone      : done
+;;   phase 5 done, 6 failed
+(module video
+  (import wasi.io   (capability stdout :deterministic false))
+  (import wasi.fs   (capability read-write "."))
+  (import wasi.proc (capability args :deterministic false))
+  (import y4m-hdr)
+  (import y4m)
+
+  (type State (int, (list[string], string)))
+
+  (def-shell st-phase [s: State] -> int (first s))
+  (def-shell st-args [s: State] -> list[string] (first (second s)))
+  (def-shell st-msg [s: State] -> string (second (second s)))
+  (def-shell mk [phase: int args: list[string] msg: string] -> State
+    (pair phase (pair args msg)))
+
+  (def-shell arg [args: list[string] i: int] -> string
+    (unwrap-or (list-nth args i) ""))
+
+  (def-shell usage [] -> string
+    (string-concat-many
+      ["usage: video y4m-frame IN OUT K\n"
+       "       video y4m-luma IN OUT K\n"
+       "       video y4m-encode IN OUT W H RN RD\n"]))
+
+  ;; The number of arguments of an op, the op name included; 0 for an unknown op.
+  (def-shell op-argc [op: string] -> int
+    (if (or (= op "y4m-frame") (= op "y4m-luma")) 4
+      (if (= op "y4m-encode") 7 0)))
+
+  ;; Decimal digits only (string-to-int alone also accepts a sign); -1 otherwise.
+  (def-shell nat-arg [args: list[string] i: int] -> int
+    (let [(tok (arg args i))]
+      (if (regex-match "^[0-9]+$" tok)
+          (unwrap-or (string-to-int tok) -1)
+          -1)))
+
+  ;; "" when the arguments are well formed, else the message.
+  (def-shell args-problem [args: list[string]] -> string
+    (let [(op (arg args 0)) (n (op-argc op))]
+      (if (= n 0)
+          (usage)
+          (if (not (= (list-length args) n))
+              (string-concat-many [op ": wrong number of arguments\n" (usage)])
+              (if (or (and (> n 3) (< (nat-arg args 3) 0))
+                      (or (and (> n 4) (< (nat-arg args 4) 0))
+                          (or (and (> n 5) (< (nat-arg args 5) 0))
+                              (and (> n 6) (< (nat-arg args 6) 0)))))
+                  (string-concat op ": numeric arguments must be non-negative integers\n")
+                  "")))))
+
+  ;; The message for a y4m sentinel (CONTRACTS.md, section y4m).
+  (def-shell y4m-problem [code: int] -> string
+    (if (= code -1) "not a YUV4MPEG2 stream"
+      (if (= code -2) "malformed YUV4MPEG2 header"
+        (if (= code -3) "a header number has more than 9 digits"
+          (if (= code -4) "no W or no H in the header"
+            (if (= code -5) "the width or the height is 0"
+              (if (= code -6) "bad or missing frame rate F"
+                (if (= code -7) "not 4:2:0 (C must start with 420)"
+                  (if (= code -8) "the frame size is above the cap of 268435456 bytes"
+                    (if (= code -9) "not a whole number of frames"
+                      (if (= code -10) "frame index out of range"
+                        (if (= code -11) "bad frame marker (only FRAME LF is supported)"
+                          "cannot decode"))))))))))))
+
+  ;; "" when y4m-encode's W, H, RN, RD (arguments 3 to 6) are in
+  ;; 1..999999999 and an input of n bytes is a whole number of W x H 4:2:0
+  ;; frames, else the message.
+  (def-shell y4m-encode-problem [args: list[string] n: int] -> string
+    (let [(w (nat-arg args 3)) (h (nat-arg args 4)) (rn (nat-arg args 5)) (rd (nat-arg args 6))]
+      (if (and (and (>= w 1) (<= w 999999999))
+               (and (and (>= h 1) (<= h 999999999))
+                    (and (and (>= rn 1) (<= rn 999999999))
+                         (and (>= rd 1) (<= rd 999999999)))))
+          (let [(fs (y4m-hdr.frame-size w h))]
+            (if (= (* (/ n fs) fs) n)
+                ""
+                "the input is not a whole number of W x H 4:2:0 frames"))
+          "W, H, RN and RD must be in 1..999999999")))
+
+  ;; The file's bytes -> the output file's bytes, or the message.
+  (def-shell y4m-process [args: list[string] buf: bytes] -> Result[bytes, string]
+    (let [(op (arg args 0))]
+      (if (= op "y4m-encode")
+          (let [(prob (y4m-encode-problem args (bytes-length buf)))]
+            (if (= prob "")
+                (ok (y4m.encode buf (nat-arg args 3) (nat-arg args 4) (nat-arg args 5) (nat-arg args 6)))
+                (err (string-concat "y4m-encode: " prob))))
+          (let [(k (nat-arg args 3)) (s (y4m.frame-start buf k))]
+            (if (< s 0)
+                (err (string-concat-many [(arg args 1) ": " (y4m-problem s)]))
+                (if (= op "y4m-luma")
+                    (ok (y4m.luma buf k))
+                    (ok (y4m.frame buf k))))))))
+
+  (def-shell fail [args: list[string] msg: string] -> (State, Command)
+    (pair (mk 6 args msg) (wasi.io.stdout "")))
+
+  (def-shell step [s: State r: Response] -> (State, Command)
+    (let [(args (st-args s)) (ph (st-phase s))]
+      (match r
+        ((RList xs)
+          (let [(prob (args-problem xs))]
+            (if (not (= prob ""))
+                (fail xs prob)
+                (pair (mk 1 xs "") (wasi.fs.read-bytes (arg xs 1))))))
+        ((RBytes buf)
+          (match (y4m-process args buf)
+            ((Error e) (fail args (string-concat e "\n")))
+            ((Success out)
+              (pair (mk 2 args "") (wasi.fs.write-bytes (arg args 2) out)))))
+        ((RNone)
+          (if (= ph 2)
+              (pair (mk 5 args (string-concat-many [(arg args 0) " " (arg args 1) " -> " (arg args 2) "\n"]))
+                    (wasi.io.stdout ""))
+              (fail args "video: unexpected empty response\n")))
+        ((RErr e) (fail args (string-concat-many ["video: " e "\n"])))
+        ((RCode _) (fail args "video: unexpected status response\n"))
+        ((RText _) (fail args "video: unexpected text response\n")))))
+
+  (def-shell finished? [s: State] -> bool (>= (st-phase s) 5))
+
+  (def-shell exit-code [s: State] -> int
+    (if (= (st-phase s) 6) 1 0))
+
+  (def-shell report [s: State] -> Command
+    (if (= (st-phase s) 5)
+        (wasi.io.stdout (st-msg s))
+        (wasi.io.stderr (st-msg s))))
+
+  (def-main :mode cli
+    :init    (pair (mk 0 (list-empty) "") wasi.proc.args)
+    :step    step
+    :done?   finished?
+    :on-done report
+    :status  exit-code))

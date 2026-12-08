@@ -303,3 +303,199 @@ verified fragment, so a tenth digit would be lost.
 - pre: `(and (>= w 1) (and (<= w 999999999) (and (>= h 1) (<= h 999999999))))`
 - post: `(> (bytes-length result) (bytes-length buf))`
 - sig: `[buf: bytes w: int h: int c: int] -> bytes`
+
+## y4m-hdr
+
+Level L1 (IMAGE-LIB-2). Byte-level YUV4MPEG2 header scans (Part A,
+"Untrusted input"). Bytes are ints `0..255`. The module is built through the
+hole workflow: the skeleton is `holed/y4m-hdr.llmll`, the bodies are
+`fills/y4m-hdr.sexp`, and `y4m-hdr.llmll` is generated from them by
+`tools/holes.py`. The kernels `is-digit`, `acc-digit`, `magic-byte`,
+`marker-byte`, `is-420` and `frame-size` have exact posts and are in the
+covered target. The scan drivers `find-lf`, `magic-ok`, `marker-ok`,
+`find-param`, `num-end`, `num-val` and `field` are `def-shell` (they call the
+kernels of this module, or themselves) and shape-verified (F1): an exact post
+would need a quantifier over the bytes they scan. `num-end` holds the digit
+cap (rule 1). Sources: `examples/y4m` (hdr, raster, ybuf) and `pnmhdr`.
+A `- decreases:` line is the skeleton's measure; `tools/contracts.py` does
+not read it, and `tools/holes.py refill` keeps the source equal to the
+skeleton.
+
+### is-digit
+- pre: `(and (>= b 0) (<= b 255))`
+- post: `(= result (and (>= b 48) (<= b 57)))`
+- sig: `[b: int] -> bool`
+- does: True for an ASCII digit `0`..`9` (48..57). From `examples/y4m` hdr `is-digit?`, with the byte `pre` of `pnmhdr.is-digit`.
+
+### acc-digit
+- pre: `(and (>= acc 0) (and (< acc 100000000) (and (>= b 48) (<= b 57))))`
+- post: `(= result (+ (* acc 10) (- b 48)))`
+- sig: `[acc: int b: int] -> int`
+- does: One step of a decimal fold: `acc` times 10 plus the digit `b`. As `pnmhdr.acc-digit`; the `pre` bounds `acc` so a ninth digit stays below 10^9.
+
+### magic-byte
+- pre: `(and (>= i 0) (<= i 9))`
+- post: `(and (=> (= i 0) (= result 89)) (and (=> (= i 1) (= result 85)) (and (=> (= i 2) (= result 86)) (and (=> (= i 3) (= result 52)) (and (=> (= i 4) (= result 77)) (and (=> (= i 5) (= result 80)) (and (=> (= i 6) (= result 69)) (and (=> (= i 7) (= result 71)) (and (=> (= i 8) (= result 50)) (=> (= i 9) (= result 32)))))))))))`
+- sig: `[i: int] -> int`
+- does: Byte `i` of the 10-byte magic `YUV4MPEG2 ` (the magic and its space). From `examples/y4m` hdr `magic-byte`, with the space added as byte 9.
+
+### marker-byte
+- pre: `(and (>= i 0) (<= i 5))`
+- post: `(and (=> (= i 0) (= result 70)) (and (=> (= i 1) (= result 82)) (and (=> (= i 2) (= result 65)) (and (=> (= i 3) (= result 77)) (and (=> (= i 4) (= result 69)) (=> (= i 5) (= result 10)))))))`
+- sig: `[i: int] -> int`
+- does: Byte `i` of the 6-byte frame marker `FRAME` LF. Adapted from `examples/y4m` raster `marker-step`: frame parameters are refused in this release, so the marker is fixed.
+
+### is-420
+- pre: none
+- post: `(= result (and (= b1 52) (and (= b2 50) (= b3 48))))`
+- sig: `[b1: int b2: int b3: int] -> bool`
+- does: True when the three bytes after a `C` tag are `420` (52 50 48). An argument is -1 when the value is shorter. From `examples/y4m` hdr `chroma-420?`, renamed.
+
+### frame-size
+- pre: `(and (>= w 1) (>= h 1))`
+- post: `(and (= result (+ (* w h) (* 2 (* (/ (+ w 1) 2) (/ (+ h 1) 2))))) (>= result 3))`
+- sig: `[w: int h: int] -> int`
+- does: The bytes of one 4:2:0 frame payload: the `w`x`h` luma plane and two chroma planes of `ceil(w/2)` x `ceil(h/2)`. From `examples/y4m` raster `frame-size`, whose bound post measures not exact (`--determinacy`, llmll 0.45.0); this post is the equation.
+
+### find-lf
+- pre: `(and (>= i 0) (<= i (bytes-length buf)))`
+- post: `(or (= result -1) (and (>= result i) (< result (bytes-length buf))))`
+- sig: `[buf: bytes i: int] -> int`
+- decreases: `(- (bytes-length buf) i)`
+- does: The offset of the first LF (10) at or after `i`; -1 when there is none. From `examples/y4m` ybuf `find-lf`, unchanged.
+
+### magic-ok
+- pre: `(and (>= i 0) (and (<= i 10) (<= i (bytes-length buf))))`
+- post: `(=> result (>= (bytes-length buf) 10))`
+- sig: `[buf: bytes i: int] -> bool`
+- decreases: `(- 10 i)`
+- does: True when bytes `i`..9 of `buf` are bytes `i`..9 of the magic (`magic-byte`); false when `buf` ends first or a byte differs. Call it with `i` = 0.
+
+### marker-ok
+- pre: `(and (>= pos 0) (and (>= i 0) (and (<= i 6) (<= (+ pos i) (bytes-length buf)))))`
+- post: `(=> result (<= (+ pos 6) (bytes-length buf)))`
+- sig: `[buf: bytes pos: int i: int] -> bool`
+- decreases: `(- 6 i)`
+- does: True when bytes `pos+i`..`pos+5` of `buf` are bytes `i`..5 of the frame marker (`marker-byte`); false when `buf` ends first or a byte differs. Call it with `i` = 0.
+
+### find-param
+- pre: `(and (>= pos 0) (and (<= pos end) (<= end (bytes-length buf))))`
+- post: `(or (= result -1) (and (> result pos) (<= result end)))`
+- sig: `[buf: bytes pos: int end: int tag: int] -> int`
+- decreases: `(- end pos)`
+- does: For the least `j` with `pos <= j`, `j + 1 < end`, byte `j` = 32 (space) and byte `j+1` = `tag`: `j + 2`, the first byte of that parameter's value. -1 when there is no such `j`. The first occurrence wins.
+
+### num-end
+- pre: `(and (>= pos 0) (and (<= pos (bytes-length buf)) (and (>= k 0) (<= k 9))))`
+- post: `(or (= result -1) (and (>= result pos) (and (<= result (+ pos (- 9 k))) (<= result (bytes-length buf)))))`
+- sig: `[buf: bytes pos: int k: int] -> int`
+- decreases: `(- 9 k)`
+- does: `k` digits are already read. The end (exclusive) of the run of ASCII digits that starts at `pos`: `pos` when byte `pos` is not a digit or `pos` is the end of `buf`; -1 when the run has `10 - k` or more digits (the digit cap, rule 1: at most 9 digits in all). Call it with `k` = 0.
+
+### num-val
+- pre: `(and (< start end) (<= end (+ start 9)))`
+- post: `(and (>= result 0) (< result 1000000000))`
+- sig: `[buf: bytes start: int end: int] -> int`
+- does: The decimal value of bytes `start`..`end-1` (at most 9 digits); 0 when `start < 0`, `end > (bytes-length buf)`, or one of them is not a digit. The contract of `pnmhdr.num-val`.
+
+### field
+- pre: `(and (>= pos 0) (and (<= pos end) (< end (bytes-length buf))))`
+- post: `(or (= result -2) (or (= result -3) (and (>= result 0) (< result 1000000000))))`
+- sig: `[buf: bytes pos: int end: int t: int] -> int`
+- does: The number that starts at `pos` in a header whose LF is at `end`. Let `e` be `(num-end buf pos 0)`. -3 when `e` = -1 (ten or more digits). -2 when `e` = `pos` (no digit), when `e > end`, when `e` = `end` and `t` is not 32, or when `e < end` and byte `e` is not `t`. Otherwise `(num-val buf pos e)`. So with `t` = 32 a value ends at a space or at the LF; with `t` = 58 it ends at a colon.
+
+## y4m
+
+Level L2 (IMAGE-LIB-2). The Y4M codec: YUV4MPEG2, 4:2:0, 8-bit samples.
+Built through the hole workflow (`holed/y4m.llmll`, `fills/y4m.sexp`). Every
+function is `def-shell` and shape-verified (F1). A decode function returns a
+value or a negative sentinel: `-1` not a YUV4MPEG2 stream (the first 10
+bytes are not `YUV4MPEG2 `), `-2` a malformed header (no LF; a `W` or `H`
+value with no digit, or followed by a byte other than a space or the LF),
+`-3` a `W` or `H` value of ten or more digits, `-4` no `W` or no `H`, `-5` a
+width or height of 0, `-6` no `F`, or an `F` that is not `<n>:<d>` with
+`n`, `d` in `1..999999999`, `-7` a `C` value that does not start with `420`,
+or that starts with `420p` and a digit (samples above 8 bits, as ffmpeg's
+`C420p10`), `-8` a frame size above the cap 2^28, `-9` the bytes after the
+header are not a whole number of frames, `-10` a frame index out of range, `-11` a
+frame marker other than exactly `FRAME` LF. Parameters are separated by
+spaces; the first occurrence of a tag wins; `I`, `A`, `X` and unknown
+parameters are ignored. A stream with no `C` is 4:2:0 with 8-bit samples
+(the YUV4MPEG2 default) even when an `X` parameter says otherwise:
+ffmpeg reads `XYSCSS=444` or `XYSCSS=420P10` there, this contract does not.
+`header-end` makes the size check (`-8`, `-9`) before it returns an offset, and `frame`, `frame-start` and `luma` give an
+offset or slice only after it (rules 2 and 3). `encode` writes the minimal
+header (no `C`).
+
+### y4m-w
+- pre: none
+- post: `(or (< result 0) (>= result 1))`
+- sig: `[buf: bytes] -> int`
+- does: The width. -1 when `(magic-ok buf 0)` is false; -2 when `(find-lf buf 10)` is -1; else, with `lf` that offset: -4 when `(find-param buf 9 lf 87)` (`W`) is -1; else `v` = `(field buf p lf 32)`: `v` when negative (-2, -3), -5 when 0, else `v`.
+
+### y4m-h
+- pre: none
+- post: `(or (< result 0) (>= result 1))`
+- sig: `[buf: bytes] -> int`
+- does: The height: as `y4m-w`, with the tag `H` (72).
+
+### y4m-fn
+- pre: none
+- post: `(or (< result 0) (>= result 1))`
+- sig: `[buf: bytes] -> int`
+- does: The frame-rate numerator. -1 and -2 as `y4m-w`; -6 when `(find-param buf 9 lf 70)` (`F`) is -1; else `v` = `(field buf p lf 58)`: -6 when `v < 1`, else `v`.
+
+### y4m-fd
+- pre: none
+- post: `(or (< result 0) (>= result 1))`
+- sig: `[buf: bytes] -> int`
+- does: The frame-rate denominator. -1 and -2 as `y4m-w`; -6 when there is no `F`; else `e` = `(num-end buf p 0)`: -6 unless `p < e < lf` and byte `e` is 58 (`:`); else `v` = `(field buf (+ e 1) lf 32)`: -6 when `v < 1`, else `v`.
+
+### header-end
+- pre: none
+- post: `(or (< result 0) (and (>= result 1) (<= result (bytes-length buf))))`
+- sig: `[buf: bytes] -> int`
+- does: The offset of the first frame marker, after every header check, in this order: -1 (magic), -2 (no LF), the first negative of `y4m-w`, `y4m-h`, `y4m-fn`, `y4m-fd`; -7 when `(find-param buf 9 lf 67)` (`C`) is `p >= 0` and either `(is-420 b1 b2 b3)` is false, or `b4` is 112 (`p`) and `b5` is a digit (48..57) (a depth above 8 bits: `C420p9` to `C420p16`; `C420paldv` stays 8-bit), where `bj` is byte `p+j-1` when `p+j-1 < lf` and -1 otherwise; then the size check (rule 2) with `fs` = `(frame-size w h)`: -8 when `fs > 268435456`; -9 unless `(bytes-length buf) - (lf + 1)` is a multiple of `fs + 6`; else `lf + 1`. No allocation (rule 3).
+
+### frame-count
+- pre: none
+- post: `(or (< result 0) (<= result (bytes-length buf)))`
+- sig: `[buf: bytes] -> int`
+- does: The number of frames, `((bytes-length buf) - he) / (fs + 6)`, or the sentinel of `header-end`.
+
+### frame-start
+- pre: none
+- post: `(or (< result 0) (and (>= result 1) (<= result (bytes-length buf))))`
+- sig: `[buf: bytes k: int] -> int`
+- does: The offset of frame `k`'s payload: the sentinel of `header-end` when negative; -10 when `k < 0` or `k >= (frame-count buf)`; with `pos` = `he + k (fs + 6)`: -11 unless `(marker-ok buf pos 0)` (a marker other than exactly `FRAME` LF, including frame parameters); else `pos + 6`.
+
+### frame
+- pre: none
+- post: `(<= (bytes-length result) (bytes-length buf))`
+- sig: `[buf: bytes k: int] -> bytes`
+- does: Frame `k`'s payload, the `fs` bytes at `(frame-start buf k)`, as a slice; no bytes when `frame-start` gives a sentinel.
+
+### luma
+- pre: none
+- post: `(<= (bytes-length result) (bytes-length buf))`
+- sig: `[buf: bytes k: int] -> bytes`
+- does: Frame `k`'s Y plane, the first `w h` bytes of its payload, as a slice: an 8-bit raster with `c` = 1. No bytes when `frame-start` gives a sentinel.
+
+### dec
+- pre: `(and (>= n 0) (<= n 999999999))`
+- post: `(and (>= (bytes-length result) 1) (<= (bytes-length result) 9))`
+- sig: `[n: int] -> bytes`
+- does: The decimal digits of `n`, without leading zeros (`0` for 0): 1 to 9 bytes.
+
+### frames-out
+- pre: `(and (>= fs 1) (and (>= pos 0) (<= pos (bytes-length buf))))`
+- post: `(>= (bytes-length result) (- (bytes-length buf) pos))`
+- sig: `[buf: bytes fs: int pos: int] -> bytes`
+- decreases: `(- (bytes-length buf) pos)`
+- does: For each chunk of `fs` bytes of `buf` from `pos`: the marker `FRAME` LF, then the chunk; a last chunk shorter than `fs` is written as it is. No bytes when `pos` is the end of `buf`.
+
+### encode
+- pre: `(and (and (>= w 1) (<= w 999999999)) (and (and (>= h 1) (<= h 999999999)) (and (and (>= rn 1) (<= rn 999999999)) (and (>= rd 1) (<= rd 999999999)))))`
+- post: `(> (bytes-length result) (bytes-length buf))`
+- sig: `[buf: bytes w: int h: int rn: int rd: int] -> bytes`
+- does: The header line `YUV4MPEG2 W<w> H<h> F<rn>:<rd>` LF (no `C`: 4:2:0 by default), then `(frames-out buf (frame-size w h) 0)`. `buf` holds whole frame payloads.

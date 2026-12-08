@@ -10,7 +10,8 @@
 #
 # What runs, all from the repository root:
 #   sh build.sh                    verify leaf first, contracts, classes, build
-#                                  and cross-check main
+#                                  and cross-check main, build video and check
+#                                  it against ffmpeg
 #   python3 -m pytest tests/       every cell; none may skip, and the passed
 #                                  count is pinned below
 #   sh build.sh --mutants          the first 8 mutants of every covered
@@ -19,9 +20,11 @@
 #   python3 -I tools/ratchet.py    fails when a function COVERED.json lists as
 #                                  covered is not, when a new core function
 #                                  outside ops is not covered (F1 exempts pnm,
-#                                  the pnmhdr scan drivers and blur-at), or when
-#                                  the sampled refutation rate falls below
-#                                  RATE.json's
+#                                  y4m, the pnmhdr and y4m-hdr scan drivers
+#                                  and blur-at), or when the sampled
+#                                  refutation rate falls below RATE.json's
+# ffmpeg and ffprobe judge the Y4M streams (tools/y4mff.py). They are installed
+# below; with CI set, a missing ffmpeg is an error, not a skip.
 # The class diff against COVERED.json, and any change this push makes to
 # COVERED.json or RATE.json, go to the job summary. The outcomes were measured
 # on z3 4.15.4; this runner's apt z3 is 4.8.12 (design R6), and resource-limit
@@ -100,6 +103,11 @@ jobs:
           which z3 || (sudo apt-get update && sudo apt-get install -y z3)
           z3 --version
 
+      - name: Install ffmpeg (the Y4M oracle)
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          ffmpeg -version | head -1
+
       # A separate cache from the Stack one, keyed on the pin and llmll's
       # fixpoint stack file: on an exact key hit actions/cache skips the save.
       - name: Cache fixpoint binary
@@ -145,8 +153,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/tests.log"; then
             echo "a cell skipped; LLMLL_BIN, Stack, fixpoint and z3 must be present here"; exit 1
           fi
-          grep -q ' 214 passed' "$RUNNER_TEMP/tests.log" \
-            || { echo "tests: expected 214 passed cells"; exit 1; }
+          grep -q ' 376 passed' "$RUNNER_TEMP/tests.log" \
+            || { echo "tests: expected 376 passed cells"; exit 1; }
 
       - name: Run the mutants and the ratchets
         env:

@@ -1,0 +1,93 @@
+You fill one typed hole of the LLMLL module y4m of the llmll-raster
+library: the hole ?frame-body, the body of frame. Your label is y08.
+
+The contract (normative; you may not change it):
+-- contract begin --
+## y4m
+
+Level L2 (IMAGE-LIB-2). The Y4M codec: YUV4MPEG2, 4:2:0, 8-bit samples.
+Built through the hole workflow (`holed/y4m.llmll`, `fills/y4m.sexp`). Every
+function is `def-shell` and shape-verified (F1). A decode function returns a
+value or a negative sentinel: `-1` not a YUV4MPEG2 stream (the first 10
+bytes are not `YUV4MPEG2 `), `-2` a malformed header (no LF; a `W` or `H`
+value with no digit, or followed by a byte other than a space or the LF),
+`-3` a `W` or `H` value of ten or more digits, `-4` no `W` or no `H`, `-5` a
+width or height of 0, `-6` no `F`, or an `F` that is not `<n>:<d>` with
+`n`, `d` in `1..999999999`, `-7` a `C` value that does not start with `420`,
+or that starts with `420p` and a digit (samples above 8 bits, as ffmpeg's
+`C420p10`), `-8` a frame size above the cap 2^28, `-9` the bytes after the
+header are not a whole number of frames, `-10` a frame index out of range, `-11` a
+frame marker other than exactly `FRAME` LF. Parameters are separated by
+spaces; the first occurrence of a tag wins; `I`, `A`, `X` and unknown
+parameters are ignored. A stream with no `C` is 4:2:0 with 8-bit samples
+(the YUV4MPEG2 default) even when an `X` parameter says otherwise:
+ffmpeg reads `XYSCSS=444` or `XYSCSS=420P10` there, this contract does not.
+`header-end` makes the size check (`-8`, `-9`) before it returns an offset, and `frame`, `frame-start` and `luma` give an
+offset or slice only after it (rules 2 and 3). `encode` writes the minimal
+header (no `C`).
+### frame
+- pre: none
+- post: `(<= (bytes-length result) (bytes-length buf))`
+- sig: `[buf: bytes k: int] -> bytes`
+- does: Frame `k`'s payload, the `fs` bytes at `(frame-start buf k)`, as a slice; no bytes when `frame-start` gives a sentinel.
+-- contract end --
+
+The checkout response for this hole (token, typing context, the contracts
+of the functions in scope):
+-- checkout begin --
+{"assumptions":null,"available_functions":[{"name":"y4m-w","params":[{"name":"buf","type":"bytes"}],"post":"(or (< result 0) (>= result 1))","pre":null,"return_type":"int","returns":"int","status":"unfilled","tier":"asserted"},{"name":"y4m-h","params":[{"name":"buf","type":"bytes"}],"post":"(or (< result 0) (>= result 1))","pre":null,"return_type":"int","returns":"int","status":"unfilled","tier":"asserted"},{"name":"y4m-fn","params":[{"name":"buf","type":"bytes"}],"post":"(or (< result 0) (>= result 1))","pre":null,"return_type":"int","returns":"int","status":"unfilled","tier":"asserted"},{"name":"y4m-fd","params":[{"name":"buf","type":"bytes"}],"post":"(or (< result 0) (>= result 1))","pre":null,"return_type":"int","returns":"int","status":"unfilled","tier":"asserted"},{"name":"header-end","params":[{"name":"buf","type":"bytes"}],"post":"(or (< result 0) (and (>= result 1) (<= result (bytes-length buf))))","pre":null,"return_type":"int","returns":"int","status":"unfilled","tier":"asserted"},{"name":"frame-count","params":[{"name":"buf","type":"bytes"}],"post":"(or (< result 0) (<= result (bytes-length buf)))","pre":null,"return_type":"int","returns":"int","status":"unfilled","tier":"asserted"},{"name":"frame-start","params":[{"name":"buf","type":"bytes"},{"name":"k","type":"int"}],"post":"(or (< result 0) (and (>= result 1) (<= result (bytes-length buf))))","pre":null,"return_type":"int","returns":"int","status":"unfilled","tier":"asserted"},{"name":"frame","params":[{"name":"buf","type":"bytes"},{"name":"k","type":"int"}],"post":"(<= (bytes-length result) (bytes-length buf))","pre":null,"return_type":"bytes","returns":"bytes","status":"hole","tier":"asserted"},{"name":"luma","params":[{"name":"buf","type":"bytes"},{"name":"k","type":"int"}],"post":"(<= (bytes-length result) (bytes-length buf))","pre":null,"return_type":"bytes","returns":"bytes","status":"unfilled","tier":"asserted"},{"name":"dec","params":[{"name":"n","type":"int"}],"post":"(and (>= (bytes-length result) 1) (<= (bytes-length result) 9))","pre":"(and (>= n 0) (<= n 999999999))","return_type":"bytes","returns":"bytes","status":"unfilled","tier":"asserted"},{"name":"frames-out","params":[{"name":"buf","type":"bytes"},{"name":"fs","type":"int"},{"name":"pos","type":"int"}],"post":"(>= (bytes-length result) (- (bytes-length buf) pos))","pre":"(and (>= fs 1) (and (>= pos 0) (<= pos (bytes-length buf))))","return_type":"bytes","returns":"bytes","status":"unfilled","tier":"asserted"},{"name":"encode","params":[{"name":"buf","type":"bytes"},{"name":"w","type":"int"},{"name":"h","type":"int"},{"name":"rn","type":"int"},{"name":"rd","type":"int"}],"post":"(> (bytes-length result) (bytes-length buf))","pre":"(and (and (>= w 1) (<= w 999999999)) (and (and (>= h 1) (<= h 999999999)) (and (and (>= rn 1) (<= rn 999999999)) (and (>= rd 1) (<= rd 999999999)))))","return_type":"bytes","returns":"bytes","status":"unfilled","tier":"asserted"},{"name":"y4m-hdr.acc-digit","params":[{"name":"acc","type":"int"},{"name":"b","type":"int"}],"post":"(= result (+ (* acc 10) (- b 48)))","pre":"(and (>= acc 0) (and (< acc 100000000) (and (>= b 48) (<= b 57))))","return_type":"int","returns":"int","status":"imported","tier":"verified"},{"name":"y4m-hdr.field","params":[{"name":"buf","type":"bytes"},{"name":"pos","type":"int"},{"name":"end","type":"int"},{"name":"t","type":"int"}],"post":"(or (= result -2) (or (= result -3) (and (>= result 0) (< result 1000000000))))","pre":"(and (>= pos 0) (and (<= pos end) (< end (bytes-length buf))))","return_type":"int","returns":"int","status":"imported","tier":"verified"},{"name":"y4m-hdr.find-lf","params":[{"name":"buf","type":"bytes"},{"name":"i","type":"int"}],"post":"(or (= result -1) (and (>= result i) (< result (bytes-length buf))))","pre":"(and (>= i 0) (<= i (bytes-length buf)))","return_type":"int","returns":"int","status":"imported","tier":"verified"},{"name":"y4m-hdr.find-param","params":[{"name":"buf","type":"bytes"},{"name":"pos","type":"int"},{"name":"end","type":"int"},{"name":"tag","type":"int"}],"post":"(or (= result -1) (and (> result pos) (<= result end)))","pre":"(and (>= pos 0) (and (<= pos end) (<= end (bytes-length buf))))","return_type":"int","returns":"int","status":"imported","tier":"verified"},{"name":"y4m-hdr.frame-size","params":[{"name":"w","type":"int"},{"name":"h","type":"int"}],"post":"(and (= result (+ (* w h) (* 2 (* (/ (+ w 1) 2) (/ (+ h 1) 2))))) (>= result 3))","pre":"(and (>= w 1) (>= h 1))","return_type":"int","returns":"int","status":"imported","tier":"verified"},{"name":"y4m-hdr.is-420","params":[{"name":"b1","type":"int"},{"name":"b2","type":"int"},{"name":"b3","type":"int"}],"post":"(= result (and (= b1 52) (and (= b2 50) (= b3 48))))","pre":null,"return_type":"bool","returns":"bool","status":"imported","tier":"verified"},{"name":"y4m-hdr.is-digit","params":[{"name":"b","type":"int"}],"post":"(= result (and (>= b 48) (<= b 57)))","pre":"(and (>= b 0) (<= b 255))","return_type":"bool","returns":"bool","status":"imported","tier":"verified"},{"name":"y4m-hdr.magic-byte","params":[{"name":"i","type":"int"}],"post":"(and (=> (= i 0) (= result 89)) (and (=> (= i 1) (= result 85)) (and (=> (= i 2) (= result 86)) (and (=> (= i 3) (= result 52)) (and (=> (= i 4) (= result 77)) (and (=> (= i 5) (= result 80)) (and (=> (= i 6) (= result 69)) (and (=> (= i 7) (= result 71)) (and (=> (= i 8) (= result 50)) (=> (= i 9) (= result 32)))))))))))","pre":"(and (>= i 0) (<= i 9))","return_type":"int","returns":"int","status":"imported","tier":"verified"},{"name":"y4m-hdr.magic-ok","params":[{"name":"buf","type":"bytes"},{"name":"i","type":"int"}],"post":"(=> result (>= (bytes-length buf) 10))","pre":"(and (>= i 0) (and (<= i 10) (<= i (bytes-length buf))))","return_type":"bool","returns":"bool","status":"imported","tier":"verified"},{"name":"y4m-hdr.marker-byte","params":[{"name":"i","type":"int"}],"post":"(and (=> (= i 0) (= result 70)) (and (=> (= i 1) (= result 82)) (and (=> (= i 2) (= result 65)) (and (=> (= i 3) (= result 77)) (and (=> (= i 4) (= result 69)) (=> (= i 5) (= result 10)))))))","pre":"(and (>= i 0) (<= i 5))","return_type":"int","returns":"int","status":"imported","tier":"verified"},{"name":"y4m-hdr.marker-ok","params":[{"name":"buf","type":"bytes"},{"name":"pos","type":"int"},{"name":"i","type":"int"}],"post":"(=> result (<= (+ pos 6) (bytes-length buf)))","pre":"(and (>= pos 0) (and (>= i 0) (and (<= i 6) (<= (+ pos i) (bytes-length buf)))))","return_type":"bool","returns":"bool","status":"imported","tier":"verified"},{"name":"y4m-hdr.num-end","params":[{"name":"buf","type":"bytes"},{"name":"pos","type":"int"},{"name":"k","type":"int"}],"post":"(or (= result -1) (and (>= result pos) (and (<= result (+ pos (- 9 k))) (<= result (bytes-length buf)))))","pre":"(and (>= pos 0) (and (<= pos (bytes-length buf)) (and (>= k 0) (<= k 9))))","return_type":"int","returns":"int","status":"imported","tier":"verified"},{"name":"y4m-hdr.num-val","params":[{"name":"buf","type":"bytes"},{"name":"start","type":"int"},{"name":"end","type":"int"}],"post":"(and (>= result 0) (< result 1000000000))","pre":"(and (< start end) (<= end (+ start 9)))","return_type":"int","returns":"int","status":"imported","tier":"verified"},{"name":"bytes-length","params":[{"name":"p0","type":"bytes[n]"}],"post":null,"pre":null,"return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bytes-get","params":[{"name":"p0","type":"bytes[n]"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p1 0) (< p1 (bytes-length p0)))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bytes-set","params":[{"name":"p0","type":"bytes[n]"},{"name":"p1","type":"int"},{"name":"p2","type":"int"}],"post":null,"pre":"(and (>= p1 0) (< p1 (bytes-length p0)) (>= p2 0) (<= p2 255))","return_type":"bytes[n]","returns":"bytes[n]","status":"builtin","tier":null},{"name":"bytes-zero","params":[],"post":null,"pre":null,"return_type":"bytes[n]","returns":"bytes[n]","status":"builtin","tier":null},{"name":"bit-and","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bit-or","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bit-xor","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bit-shl","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bit-shr","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"string-from-code","params":[{"name":"p0","type":"int"}],"post":null,"pre":"(and (and (>= p0 0) (<= p0 1114111)) (or (< p0 55296) (> p0 57343)))","return_type":"string","returns":"string","status":"builtin","tier":null}],"brief_version":"0.12.3","consumed_guarantees":null,"contract_pre":null,"expected_return_type":"bytes","hole_kind":"hole-named","in_scope":[{"name":"buf","source":"param","type":"bytes"},{"name":"dec","source":"let-binding","type":"fn[1 args] -> bytes"},{"name":"encode","source":"let-binding","type":"fn[5 args] -> bytes"},{"name":"frame","source":"let-binding","type":"fn[2 args] -> bytes"},{"name":"frame-count","source":"let-binding","type":"fn[1 args] -> int"},{"name":"frame-start","source":"let-binding","type":"fn[2 args] -> int"},{"name":"frames-out","source":"let-binding","type":"fn[3 args] -> bytes"},{"name":"header-end","source":"let-binding","type":"fn[1 args] -> int"},{"name":"k","source":"param","type":"int"},{"name":"luma","source":"let-binding","type":"fn[2 args] -> bytes"},{"name":"y4m-fd","source":"let-binding","type":"fn[1 args] -> int"},{"name":"y4m-fn","source":"let-binding","type":"fn[1 args] -> int"},{"name":"y4m-h","source":"let-binding","type":"fn[1 args] -> int"},{"name":"y4m-hdr.acc-digit","source":"let-binding","type":"fn[2 args] -> int"},{"name":"y4m-hdr.field","source":"let-binding","type":"fn[4 args] -> int"},{"name":"y4m-hdr.find-lf","source":"let-binding","type":"fn[2 args] -> int"},{"name":"y4m-hdr.find-param","source":"let-binding","type":"fn[4 args] -> int"},{"name":"y4m-hdr.frame-size","source":"let-binding","type":"fn[2 args] -> int"},{"name":"y4m-hdr.is-420","source":"let-binding","type":"fn[3 args] -> bool"},{"name":"y4m-hdr.is-digit","source":"let-binding","type":"fn[1 args] -> bool"},{"name":"y4m-hdr.magic-byte","source":"let-binding","type":"fn[1 args] -> int"},{"name":"y4m-hdr.magic-ok","source":"let-binding","type":"fn[2 args] -> bool"},{"name":"y4m-hdr.marker-byte","source":"let-binding","type":"fn[1 args] -> int"},{"name":"y4m-hdr.marker-ok","source":"let-binding","type":"fn[3 args] -> bool"},{"name":"y4m-hdr.num-end","source":"let-binding","type":"fn[3 args] -> int"},{"name":"y4m-hdr.num-val","source":"let-binding","type":"fn[3 args] -> int"},{"name":"y4m-w","source":"let-binding","type":"fn[1 args] -> int"}],"obligation_id":null,"path_condition":null,"pointer":"/statements/9/body","postcondition_goal":"(<= (bytes-length result) (bytes-length buf))","source_hash":"392a1bf9b0d190f1a0bda3698dcf5fc4872a276c16ecd4a8f1e17636d8c7be5d","timestamp":"2026-12-07T16:36:01.327003Z","token":"1cdc800e1c0a3c6b4a97cc95e80e873100af53fbe1918a225d062eb50059cc83","ttl":3600,"verified_hash":null}
+-- checkout end --
+
+Run every command from the directory $REPO (cd there first) with
+LLMLL_BIN=$LLMLL_BIN set. Your sandbox is work/swarm/y4m/frame-r1, a path relative to $REPO.
+Write files only inside work/swarm/y4m/frame-r1.
+
+To fill a hole: write one s-expression to work/swarm/y4m/frame-r1/body-frame.sexp and run
+  python3 -I tools/holes.py try y4m frame work/swarm/y4m/frame-r1/body-frame.sexp work/swarm/y4m/frame-r1 --agent y08
+Exit 0 (PatchSuccess) fills it. On exit 1, read the diagnostics in the
+result, change the body and try again.
+
+To split a hole whose body is too large to prove (def-shell holes only):
+write work/swarm/y4m/frame-r1/refine-frame.sexp with the body first, then 1 to 3 new
+functions that the body calls, each as
+  (def-shell NAME [params] -> TYPE (pre ...) (post ...) ?NAME-body)
+with (decreases ...) before the hole when NAME calls itself. Run
+  python3 -I tools/holes.py refine y4m frame work/swarm/y4m/frame-r1/refine-frame.sexp work/swarm/y4m/frame-r1 --agent y08
+then, for each new function, run
+  python3 -I tools/holes.py checkout y4m NAME work/swarm/y4m/frame-r1
+and fill its hole as above (use body-NAME.sexp). A new function's post
+must pin its result, as an equation or a biconditional: a post that a
+constant or identity body satisfies is rejected as vacuous. A new hole
+may be split once more; deeper splits are refused.
+  python3 -I tools/holes.py status work/swarm/y4m/frame-r1
+lists the open holes; the task is done when it lists none.
+
+Limits: at most 5 tries per hole, and 15 try or refine runs in all.
+
+For the language, read only these line ranges:
+- $LLMLL_DOCS/LLMLL.md lines 501-598 (def, def-shell,
+  recursion, result), 1123-1264 (verification scope, body-faithful
+  verification), 1332-1377 (holes), 2454-2635 (hole delegation,
+  JSON-Patch, checkout), 3513-3566 (bytes operations)
+- $LLMLL_DOCS/docs/getting-started.md lines 714-835
+  (checkout, patch, refine)
+Besides these, read only work/swarm/y4m/frame-r1/y4m.llmll and the files you write.
+
+Rules:
+- The body must be proved, not assumed: try uses --require-proof.
+- A def body calls no function of its own module. A def-shell body may
+  call the functions the checkout response lists, its own new functions,
+  and itself; the skeleton's decreases clause is fixed.
+- Guard every bytes-get and bytes-slice with the bound its precondition
+  needs. A run-time guard that repeats what a callee's post states is
+  allowed.
+- Write no string literal with an escape sequence; write a LF byte as
+  (bytes-make 1 10). fn is a reserved word.
+- No y4m-hdr function and no y4m decode function (y4m-w, y4m-h, y4m-fn,
+  y4m-fd, header-end, frame-count, frame-start, frame, luma), and none of
+  their new functions, calls bytes-make, bytes-tabulate, bytes-concat,
+  bytes-concat-many, bytes-from-string or bytes-from-list: they read and
+  slice only.
+
+Report: the holes still open (none on success), the last verdict per
+hole, the number of runs, and every new function you added.

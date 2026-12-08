@@ -1,0 +1,11 @@
+;; Test fixture of the hole workflow (IMAGE-LIB-2): two typed holes.
+(module toy
+  (export inc ok3)
+  (def inc [x: int] -> int
+    (pre (>= x 0))
+    (post (= result (+ x 1)))
+    ?inc-body)
+  (def-shell ok3 [buf: bytes i: int] -> bool
+    (pre (and (>= i 0) (<= i (bytes-length buf))))
+    (post (=> result (< i (bytes-length buf))))
+    ?ok3-body))

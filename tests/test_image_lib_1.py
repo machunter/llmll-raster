@@ -92,6 +92,11 @@ def _image_copy(tmp: Path, *extra: Path) -> Path:
     shutil.copy(IMAGE / "solver-limits.txt", src / "solver-limits.txt")
     for f in extra:
         shutil.copy(f, src / f.name)
+    # IMAGE-LIB-2: the hole-workflow skeletons and fills (contracts.py reads a
+    # Y4M module from holed/ until its root module exists).
+    for d in ("holed", "fills"):
+        if (IMAGE / d).is_dir():
+            shutil.copytree(IMAGE / d, src / d)
     return src
 
 
@@ -1359,19 +1364,24 @@ def test_r1_the_ratchet_passes_on_the_tree(tmp_path):
     """R1. ratchet.py exits 0 on the library as committed, with a rate equal
     to RATE.json's: every function is classified from the compiler and its
     class is the one COVERED.json lists (no diff), and the covered set is the
-    22 functions of F1's target. COVERED.json's mode is the CI sample's."""
+    22 functions of F1's target plus, IMAGE-LIB-2, the 6 y4m-hdr kernels and
+    the 2 covered split functions of y4m (hdr-byte, size-code): 30 covered of
+    104 classified (58 IMAGE-LIB-1 functions, 13 of y4m-hdr, 16 of y4m with
+    its 4 split functions, 17 of video). COVERED.json's mode is the CI
+    sample's."""
     src = _image_copy_with_baselines(tmp_path)
     md = tmp_path / "summary.md"
     p = _ratchet(src, tmp_path, _summary(tmp_path), "--markdown", str(md))
     assert p.returncode == 0, p.stdout + p.stderr
-    assert "ratchet: COVERED.json diff: none" in p.stdout, p.stdout
+    diff = [ln for ln in p.stdout.splitlines() if ln.startswith("ratchet: COVERED.json diff: ")]
+    assert diff == ["ratchet: COVERED.json diff: none"], p.stdout
     assert "ratchet: passed" in p.stdout
     assert "PARTIAL" not in p.stdout
     base = json.loads((IMAGE / "COVERED.json").read_text())["functions"]
     covered = sorted(k for k, v in base.items() if v == "covered")
-    assert len(covered) == 22
-    assert f"ratchet: 22 covered of {len(base)} functions classified" in p.stdout
-    assert not any(k.startswith(("ops.", "pnm.", "main.", "at-blur.")) for k in covered)
+    assert len(covered) == 22 + 6 + 2
+    assert "ratchet: 30 covered of 104 functions classified" in p.stdout and len(base) == 104
+    assert not any(k.startswith(("ops.", "pnm.", "main.", "video.", "at-blur.")) for k in covered)
     assert json.loads((IMAGE / "RATE.json").read_text())["mode"] == "first 8 per covered function"
     assert "Result: passed" in md.read_text()
 
