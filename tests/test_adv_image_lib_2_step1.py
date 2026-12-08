@@ -202,7 +202,7 @@ def test_adv_holes_check_refuses_a_wrong_holes_report(tmp_path, lie, needle):
 def test_adv_holes_check_and_contracts_messages(tmp_path):
     """Kills H2 (the "one typed hole" rule; today H3's name check is its
     backup, so only the message shows it) and C4 (the read error names both
-    paths, as plan.md step 1 (b) requires)."""
+    paths)."""
     d = _holed_copy(tmp_path / "filled")
     _edit(d / "holed" / "y4m-hdr.llmll", "?is-digit-body)", "(and (>= b 48) (<= b 57)))")
     p = _tool("holes.py", "--dir", str(d), "check", "y4m-hdr")

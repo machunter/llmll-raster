@@ -185,7 +185,7 @@ import holes  # noqa: E402
 TOY = Path(__file__).resolve().parent / "fixtures" / "image_lib_2" / "toy"
 FORBIDDEN_PATHS = ("/Volumes/", "/Users/", "llmll-worktrees")
 
-# plan.md "The refuting bodies": one wrong body per function and its verdict.
+# The refuting bodies: one wrong body per function and its verdict.
 _Y4M_W = ("(if (not (y4m-hdr.magic-ok buf 0)) -1 (let [(lf (y4m-hdr.find-lf buf 10))] (if (< lf 0) -2 "
           "(let [(p (y4m-hdr.find-param buf 9 lf {tag}))] (if (< p 0) -4 (y4m-hdr.field buf p lf 32))))))")
 REFUTING = {
@@ -589,7 +589,7 @@ def _edit_log(t: Path, change) -> None:
 
 @needs_solver
 def test_s11_toy_module_end_to_end(tmp_path, monkeypatch, capsys):
-    """S11 (review B4). The whole workflow on the toy module: sandbox, brief,
+    """S11. The whole workflow on the toy module: sandbox, brief,
     try (rejected, then accepted), accept, refine, checkout of the split hole,
     try, accept, assemble, apply --log --install, refill, splits, report,
     audit. No machine path reaches the saved brief or the log. Each audit
@@ -695,7 +695,7 @@ CONTRACT_ENTRY_LINE = ("- pre:", "- post:", "- sig:")
 
 
 def test_s12_audit_brief_ignores_the_contract_block(tmp_path):
-    """S12 (review B1, A1). The forbidden strings are checked outside the
+    """S12. The forbidden strings are checked outside the
     contract block only, and (e3) outside the checkout block too: the
     is-digit brief, whose intro names fills/y4m-hdr.sexp, passes; with
     pnmhdr.llmll after the block it fails (e2), with examples/ inside the
@@ -753,7 +753,7 @@ def machine_path_files(root: Path) -> list[Path]:
 
 
 def test_s13_no_machine_paths_in_committed_hole_files(tmp_path):
-    """S13 (review S2). No committed file under holed/ or fills/ holds
+    """S13. No committed file under holed/ or fills/ holds
     /Volumes/, /Users/ or llmll-worktrees; the check finds one that does; and
     scrub maps the repository root to $REPO."""
     assert machine_path_files(IMAGE) == []
@@ -854,7 +854,7 @@ SENTINELS = [
      "or that starts with `420p` and a digit"),
 ]
 
-# The 7x5, 2-frame ffmpeg case. The y4m length is not pinned (review S4): it
+# The 7x5, 2-frame ffmpeg case. The y4m length is not pinned: it
 # depends on the header ffmpeg's version writes; F2 computes it from the LF.
 FF_EXPECT_7X5 = {"yuv": 118, "luma": 70, "probe": {"w": 7, "h": 5, "fn": 30000, "fd": 1001, "frames": 2}}
 
@@ -901,7 +901,7 @@ def test_f1_ffmpeg_is_present_in_ci():
 def test_f2_gen_writes_ffmpeg_streams(ff_gen):
     """F2. `gen` writes each case's stream, its yuv420p and luma decodes and
     its probe. Every length is computed here from the case's w, h and frames,
-    not by the harness; the y4m length from the first LF (review S4)."""
+    not by the harness; the y4m length from the first LF."""
     d, p = ff_gen
     assert p.returncode == 0, p.stdout + p.stderr
     assert (d / "7x5-2f.yuv").stat().st_size == FF_EXPECT_7X5["yuv"]
@@ -1650,7 +1650,7 @@ def test_y11_build_sh_runs_props_and_ffmpeg(tmp_path):
 
 
 def test_y12_contracts_read_a_sized_split_return(tmp_path):
-    """Y12 (amendment A9). contracts.split_contracts reads a split whose
+    """Y12. contracts.split_contracts reads a split whose
     return type is sized: in fills/y4m.sexp, `dec-digits9 [n: int] ->
     bytes[9]` gives the sig `[n: int] -> bytes[9]` (the `[9]` is the return
     type's size, not a second parameter list) and keeps its pre and post.
@@ -1673,11 +1673,11 @@ def test_y12_contracts_read_a_sized_split_return(tmp_path):
 
 # ---------------------------------------------------------------------------
 # Step 6 (the E cells): the Y4M commands of the second shell (video.llmll:
-# y4m-frame, y4m-luma, y4m-encode; amendment A10: apart from main, because a
+# y4m-frame, y4m-luma, y4m-encode; apart from main, because a
 # build's top-level names share one scope, LLMLL.md 8.5), checked end to end
 # with ffmpeg. video is built once (video_built): a copy of y4m_built (y4m-hdr
 # and y4m verified) with video.llmll, verified, then `llmll build video.llmll`
-# (amendment A4: not a full build.sh).
+# (not a full build.sh).
 
 VIDEO_USAGE = ("usage: video y4m-frame IN OUT K\n"
                "       video y4m-luma IN OUT K\n"

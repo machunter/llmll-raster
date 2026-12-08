@@ -54,7 +54,7 @@ LEVELS = {
     "pnmhdr": "L1", "y4m-hdr": "L1",
     "ops": "L2", "pnm": "L2", "y4m": "L2",
     "main": "shell",
-    # IMAGE-LIB-2 (amendment A10): the second shell, the Y4M commands.
+    # IMAGE-LIB-2: the second shell, the Y4M commands.
     "video": "shell",
 }
 TIMEOUT_S = 600

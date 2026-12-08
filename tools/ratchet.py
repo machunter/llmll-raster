@@ -37,7 +37,7 @@ an exact post of a decoder would also call an imported `def` in a post
 library module. A function split from a hole by the hole workflow (`tools/holes.py splits`,
 read from `fills/<module>.sexp` of the source directory) takes its parent's
 exemption: the split part of an F1 driver is F1 too. `ops` is outside the
-target and `main` is the shell; `video` (IMAGE-LIB-2, amendment A10) is the
+target and `main` is the shell; `video` (IMAGE-LIB-2) is the
 second shell, the Y4M commands, apart from `main` because a build's top-level
 names share one scope (LLMLL.md 8.5). A new function of `pnm` or `y4m` is exempt; a new
 function anywhere else outside `ops` must be covered, or listed here by a

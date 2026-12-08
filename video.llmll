@@ -10,7 +10,7 @@
 ;; Y4M is YUV4MPEG2, 4:2:0, 8-bit, FRAME LF markers only (y4m-hdr, y4m). The
 ;; built executable is named after this module (`video`). It is a program apart
 ;; from `main` because a build's top-level names share one scope (LLMLL.md
-;; §8.5) and the PNM and Y4M codecs share names (amendment A10).
+;; §8.5) and the PNM and Y4M codecs share names (llmll roadmap MOD-3).
 ;;
 ;; def-shell only (Part A, module table: the shell is counted apart). It reads
 ;; IN whole as bytes, decodes it with y4m (every header fault is a sentinel,

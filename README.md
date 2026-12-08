@@ -5,7 +5,8 @@ Its functions carry `pre`/`post` contracts that the LLMLL verifier proves
 (liquid-fixpoint and z3), and a coverage ratchet in CI keeps the set of
 verified functions, and the rate at which the verifier refutes mutants of
 them, from falling. It reads and writes binary PNM (P5, P6) through a small
-`image` command line.
+`image` command line, and YUV4MPEG2 video (Y4M, 4:2:0, 8-bit) through a
+`video` command line.
 
 ## Requirements
 
@@ -18,7 +19,11 @@ them, from falling. It reads and writes binary PNM (P5, P6) through a small
       echo "$(stack path --local-install-root)/bin/llmll"   # the LLMLL_BIN to use
 
 - liquid-fixpoint 0.9.6.3.7 (`fixpoint` on PATH) and z3.
-- stack (`build.sh` builds the `main` executable through `llmll build`).
+- stack (`build.sh` builds the `main` and `video` executables through
+  `llmll build`).
+- ffmpeg and ffprobe, the oracle for Y4M streams (`tools/y4mff.py`). Without
+  them the Y4M checks are skipped with a message; in CI (`CI` set) they are
+  required.
 - Python 3.9 or later (CI uses 3.11), and pytest for the tests.
 
 ## Build and test
@@ -26,8 +31,8 @@ them, from falling. It reads and writes binary PNM (P5, P6) through a small
 Point `LLMLL_BIN` at the llmll binary (else `LLMLL`, else `llmll` on PATH):
 
     export LLMLL_BIN=/path/to/llmll
-    sh build.sh                      # verify, check contracts, classify, build main
-    python3 -m pytest tests/         # the test cells (about 40 min)
+    sh build.sh                      # verify, check contracts, classify, build main and video
+    python3 -m pytest tests/         # the test cells (about 55 min)
     sh build.sh --mutants            # mutants of every covered function (10-25 min)
     python3 -I tools/ratchet.py      # the coverage and refutation-rate ratchets;
                                      # reads the summary --mutants wrote
@@ -45,7 +50,9 @@ and D). An 8-bit raster is four arguments, `buf: bytes`, `w`, `h` and `c`
 (1 or 3 channels), with the raster invariant as a `pre`. The goal is the most
 functions `covered`: verified, with a post that fixes the result exactly.
 
-Status: the PNM release (F2: y4m is deferred to IMAGE-LIB-2; see [ROADMAP.md](ROADMAP.md)). The modules:
+Status: the PNM release (IMAGE-LIB-1) and the Y4M modules (IMAGE-LIB-2).
+30 of the 104 classified functions are covered; the rest are shape-verified,
+exempt (F1) or shell. The modules:
 
 | Level | Module | Contents |
 |---|---|---|
@@ -56,11 +63,20 @@ Status: the PNM release (F2: y4m is deferred to IMAGE-LIB-2; see [ROADMAP.md](RO
 | L1 | `at-crop.llmll` | `crop-at`. |
 | L1 | `at-resize.llmll` | `resize-at` (nearest neighbour). |
 | L1 | `at-blur.llmll` | `blur-at` (3x3 box, clamped edges). Exempt from the covered target: its body falls back. |
+| L1 | `y4m-hdr.llmll` | Byte-level Y4M header scans. Kernels `is-digit`, `acc-digit`, `magic-byte`, `marker-byte`, `is-420`, `frame-size` (exact posts, covered); scan drivers `find-lf`, `magic-ok`, `marker-ok`, `find-param`, `num-end` (the 9-digit cap), `num-val`, `field` (shape-verified, F1). |
 | L1 | `pnmhdr.llmll` | Byte-level PNM header scans. Kernels `is-digit`, `is-ws`, `acc-digit` (exact posts); scan drivers `skip-ws`, `num-end` (the 9-digit cap), `num-val` (shape-verified, F1). |
 | L2 | `ops.llmll` | Whole-image operations, each one `bytes-tabulate` over an `at` generator: `invert`, `threshold`, `grayscale`, `hflip`, `vflip`, `crop`, `resize`. Shape-verified: each post states the length only. |
 | L2 | `pnm.llmll` | The PNM codec, P5 and P6 at maxval 255: `pnm-c`, `pnm-w`, `pnm-h`, `pnm-maxval`, `header-end` (every check, the size check first), `payload` (a slice), `encode`. Each fault is a negative sentinel. Shape-verified (F1). |
+| L2 | `y4m.llmll` | The Y4M codec, 4:2:0 at 8 bits, `FRAME` markers without parameters: `y4m-w`, `y4m-h`, `y4m-fn`, `y4m-fd`, `header-end` (every check, the frame-size cap and the whole-frames check included, before it returns an offset), `frame-count`, `frame-start`, `frame` and `luma` (slices), `encode`. Each fault is a negative sentinel. Shape-verified (F1), except the two split functions `hdr-byte` and `size-code`, whose posts are exact (covered). |
 | shell | `main.llmll` | The `image` command line, `def-shell` only: read, decode, apply one `ops` function, encode, write. |
+| shell | `video.llmll` | The `video` command line, `def-shell` only: read a Y4M stream and write one frame or its Y plane, or encode raw 4:2:0 frames as Y4M. |
 | test | `props.llmll` | `check`/`for-all` properties of `ops` (for example, `hflip` twice is the identity), run by `llmll test`. |
+| test | `y4mprops.llmll` | Round-trip properties of `y4m` (encode, then decode), run by `llmll test`. |
+
+`main` and `video` are two programs because a build's top-level names share
+one scope (LLMLL.md §8.5), and the PNM and Y4M codecs both define `is-digit`,
+`acc-digit`, `num-end`, `num-val`, `encode` and `header-end`. They can become
+one program when llmll gains qualified module access (its roadmap row MOD-3).
 
 The `at` generators are five modules so that each verifies within the default
 solver limits. `ops.blur` is not written yet: a `def` cannot call `blur-at`,
@@ -73,17 +89,22 @@ only lower levels. `verify` on an importer needs each import's sidecar, so
 the modules verify one at a time.
 
     level 0: px geom
-    level 1: at-px at-flip at-crop at-resize at-blur pnmhdr
-    level 2: ops pnm
-    shell:   main
+    level 1: at-px at-flip at-crop at-resize at-blur pnmhdr y4m-hdr
+    level 2: ops pnm y4m
+    shell:   main, video
 
 ## How to run
 
     ./build.sh --stage 2   # px and geom
     ./build.sh --stage 3   # and the at generators (several minutes)
     ./build.sh --stage 4   # and ops, then llmll test props.llmll
-    ./build.sh             # and pnmhdr, pnm and main; builds main and
-                           # cross-checks it against tools/ref.py
+    ./build.sh             # and pnmhdr, pnm, y4m-hdr, y4m, main and video;
+                           # builds main and cross-checks it against
+                           # tools/ref.py, builds video and checks it
+                           # against ffmpeg
+    ./build.sh --stage y4m # y4m-hdr and y4m only, their round-trip
+                           # properties and the decode check against ffmpeg
+    ./build.sh --refill    # first replays the hole workflow (below)
 
 It checks the contracts, verifies each module with `--trust-report
 --determinacy` in a scratch copy under `work/`, and classifies every
@@ -103,6 +124,37 @@ The tools, each runnable alone:
 - `python3 -I tools/ref.py ...` is the Python reference: it writes
   `samples/` (a 13x7 P5 and an 11x5 P6 file), runs each op on a file, and
   `check`s or `edgecheck`s the built `main` against itself.
+- `python3 -I tools/y4mff.py ...` checks Y4M against ffmpeg: it makes streams
+  with ffmpeg's `testsrc` (odd sizes included), decodes them with ffmpeg and
+  compares the planes byte for byte with `y4m` (`decode`) and with the built
+  `video` (`exe`). It holds no Y4M logic of its own. Header faults that
+  ffmpeg cannot judge (each sentinel, the digit cap) are a fixed table in
+  `tests/test_image_lib_2.py`, each row citing its `CONTRACTS.md` clause.
+- `python3 -I tools/holes.py ...` drives the hole workflow (below).
+
+## The hole workflow (Y4M)
+
+The PNM modules were written by hand. The Y4M modules were built with LLMLL's
+typed holes instead, one agent per hole:
+
+1. Contracts first, in `CONTRACTS.md`.
+2. A skeleton whose bodies are typed holes, in `holed/y4m-hdr.llmll` and
+   `holed/y4m.llmll`, verified for shape.
+3. Each hole filled in its own sandbox copy with `llmll checkout` and
+   `llmll patch` (two `patch` runs on one module race; see llmll roadmap row
+   PATCH-LOCK-1). An agent may split its hole with `llmll refine`, writing
+   the sub-contracts itself: `y4m.header-end` gained `hdr-byte` and
+   `size-code`, and `y4m.dec` gained `dec-digits9`, which gained `dec-zero9`.
+   A fill that does not verify goes back to an agent, never to a hand edit.
+4. The accepted fills, in `fills/y4m-hdr.sexp` and `fills/y4m.sexp`, are
+   patched into the skeletons in sequence to give the root `y4m-hdr.llmll`
+   and `y4m.llmll`.
+
+What each hole took is kept as evidence: `fills/hole-log.jsonl` (every
+verdict), `fills/HOLES.md` (one row per hole: attempts, verdicts, any split),
+and `fills/briefs/` (the exact text each agent was given). Of 29 holes, 25
+were filled on the first attempt. `sh build.sh --refill` replays steps 2 to 4
+and fails unless the result equals the root modules byte for byte.
 
 ## The command line
 
@@ -119,5 +171,21 @@ P5 or P6 magic, a malformed header, a number of ten or more digits, a
 comment, a zero width or height, a maxval other than 255, more than 2^28
 samples, or a payload of the wrong size) prints a message and exits 1
 without writing OUT.
+
+`build.sh` also builds `video` into `work/video-build`. Its usage:
+
+    video y4m-frame IN OUT K
+    video y4m-luma IN OUT K
+    video y4m-encode IN OUT W H RN RD
+
+`y4m-frame` writes frame K (from 0) of the Y4M stream IN as raw 4:2:0 planes
+(Y, then U, then V), and `y4m-luma` writes its Y plane only. `y4m-encode`
+reads IN as whole W x H 4:2:0 frames and writes a Y4M stream at RN/RD frames
+per second. A stream fault (no `YUV4MPEG2 ` magic, a malformed header, a
+number of ten or more digits, no W or H, a zero width or height, a bad or
+missing frame rate, a colour space other than 4:2:0, a frame above 2^28
+bytes, a payload that is not a whole number of frames, a frame marker with
+parameters, or K out of range) prints a message and exits 1 without writing
+OUT. Each file is read and written whole, in memory.
 
 `work/` is scratch output and is not tracked.
