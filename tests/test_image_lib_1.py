@@ -1359,73 +1359,28 @@ def _image_copy_with_baselines(tmp: Path) -> Path:
     return src
 
 
-Y4M_HDR_KERNELS = ("is-digit", "acc-digit", "magic-byte", "marker-byte", "is-420", "frame-size")
-Y4M_HDR_DRIVERS = ("find-lf", "magic-ok", "marker-ok", "find-param", "num-end", "num-val", "field")
-Y4M_FUNCTIONS = ("y4m-w", "y4m-h", "y4m-fn", "y4m-fd", "header-end", "frame-count", "frame-start",
-                 "frame", "luma", "dec", "frames-out", "encode")
-
-
-# IMAGE-LIB-2 step 6 (amendment A10): the functions of video.llmll, the second
-# shell (the Y4M commands), every one def-shell and classified shell.
-VIDEO_FUNCTIONS = ("st-phase", "st-args", "st-msg", "mk", "arg", "usage", "op-argc", "nat-arg",
-                   "args-problem", "y4m-problem", "y4m-encode-problem", "y4m-process", "fail", "step",
-                   "finished?", "exit-code", "report")
-
-
-def _pending_baseline() -> dict[str, tuple[str, ...]]:
-    """IMAGE-LIB-2 (plan decision 4): the functions of the Y4M modules that
-    exist, with the classes R1 accepts, while COVERED.json waits for the last
-    step. The 13 y4m-hdr functions and the 12 y4m functions (all
-    shape-verified, F1) have literal classes; a split function
-    (tools/holes.py splits) is covered or shape-verified. Every function of
-    video.llmll (the second shell, the Y4M commands, amendment A10) is shell.
-    Step 7 lists them in COVERED.json and removes this function."""
-    if not (IMAGE / "y4m-hdr.llmll").exists():
-        return {}
-    sys.path.insert(0, str(IMAGE_TOOLS))
-    import holes
-    out = {f"y4m-hdr.{f}": ("covered",) for f in Y4M_HDR_KERNELS}
-    out.update({f"y4m-hdr.{f}": ("shape-verified",) for f in Y4M_HDR_DRIVERS})
-    out.update({f"y4m-hdr.{f}": ("covered", "shape-verified") for f in holes.splits(IMAGE, "y4m-hdr")})
-    if (IMAGE / "y4m.llmll").exists():
-        out.update({f"y4m.{f}": ("shape-verified",) for f in Y4M_FUNCTIONS})
-        out.update({f"y4m.{f}": ("covered", "shape-verified") for f in holes.splits(IMAGE, "y4m")})
-    if (IMAGE / "video.llmll").exists():
-        out.update({f"video.{f}": ("shell",) for f in VIDEO_FUNCTIONS})
-    return out
-
-
 @needs_solver
 def test_r1_the_ratchet_passes_on_the_tree(tmp_path):
     """R1. ratchet.py exits 0 on the library as committed, with a rate equal
     to RATE.json's: every function is classified from the compiler and its
-    class is the one COVERED.json lists (no diff other than the pending Y4M
-    functions of _pending_baseline), and the covered set is the 22 functions
-    of F1's target plus the pending covered ones. COVERED.json's mode is the
-    CI sample's."""
+    class is the one COVERED.json lists (no diff), and the covered set is the
+    22 functions of F1's target plus, IMAGE-LIB-2, the 6 y4m-hdr kernels and
+    the 2 covered split functions of y4m (hdr-byte, size-code): 30 covered of
+    104 classified (58 IMAGE-LIB-1 functions, 13 of y4m-hdr, 16 of y4m with
+    its 4 split functions, 17 of video). COVERED.json's mode is the CI
+    sample's."""
     src = _image_copy_with_baselines(tmp_path)
     md = tmp_path / "summary.md"
     p = _ratchet(src, tmp_path, _summary(tmp_path), "--markdown", str(md))
     assert p.returncode == 0, p.stdout + p.stderr
-    pending = _pending_baseline()
     diff = [ln for ln in p.stdout.splitlines() if ln.startswith("ratchet: COVERED.json diff: ")]
-    got = {}
-    for ln in diff:
-        name, _, rest = ln[len("ratchet: COVERED.json diff: "):].partition(": ")
-        got.setdefault(name, []).append(rest)
-    # The class each pending name was measured with, when it is one R1 accepts.
-    cls = {n: rest[0].rpartition(" -> ")[2] for n, rest in got.items() if n in pending}
-    cls = {n: c for n, c in cls.items() if c in pending[n]}
-    pend_cov = sorted(n for n, c in cls.items() if c == "covered")
-    want = {n: [f"(not listed) -> {c}"] + (["newly covered; add it to COVERED.json"] if c == "covered" else [])
-            for n, c in cls.items()}
-    assert (got == want and set(got) == set(pending)) if pending else diff == ["ratchet: COVERED.json diff: none"], p.stdout
+    assert diff == ["ratchet: COVERED.json diff: none"], p.stdout
     assert "ratchet: passed" in p.stdout
     assert "PARTIAL" not in p.stdout
     base = json.loads((IMAGE / "COVERED.json").read_text())["functions"]
     covered = sorted(k for k, v in base.items() if v == "covered")
-    assert len(covered) == 22
-    assert f"ratchet: {22 + len(pend_cov)} covered of {len(base) + len(pending)} functions classified" in p.stdout
+    assert len(covered) == 22 + 6 + 2
+    assert "ratchet: 30 covered of 104 functions classified" in p.stdout and len(base) == 104
     assert not any(k.startswith(("ops.", "pnm.", "main.", "video.", "at-blur.")) for k in covered)
     assert json.loads((IMAGE / "RATE.json").read_text())["mode"] == "first 8 per covered function"
     assert "Result: passed" in md.read_text()

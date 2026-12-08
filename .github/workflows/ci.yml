@@ -151,8 +151,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/tests.log"; then
             echo "a cell skipped; LLMLL_BIN, Stack, fixpoint and z3 must be present here"; exit 1
           fi
-          grep -q ' 214 passed' "$RUNNER_TEMP/tests.log" \
-            || { echo "tests: expected 214 passed cells"; exit 1; }
+          grep -q ' 376 passed' "$RUNNER_TEMP/tests.log" \
+            || { echo "tests: expected 376 passed cells"; exit 1; }
 
       - name: Run the mutants and the ratchets
         env:
