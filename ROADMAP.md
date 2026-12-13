@@ -25,24 +25,33 @@ edge. `bpp` is the bytes per complete pixel, at least 1.
 Filtering computes `x - pred` mod 256 from raw bytes. Reconstruction (unfilter)
 computes `x + pred` mod 256, where `a` and `c` are already reconstructed.
 
-Modules:
+Modules (contracts in `CONTRACTS.md`, skeletons in `holed/`; step 1 done):
 
-- **`pngf` (L0), kernels, target covered.** `paeth-v`, `avg-v`, `pred-v`
-  (dispatch on the filter type), `filt-v` and `recon-v` (mod 256). Paeth's
+- **`pngf` (L0), kernels, target covered.** `paeth-v`, `avg-v`, `filt-v`
+  and `recon-v` (mod 256, always of a nonnegative dividend). Paeth's
   distances simplify: `|p - a| = |b - c|`, `|p - b| = |a - c|`,
-  `|p - c| = |a + b - 2c|`. A draft post for `paeth-v`, to be settled in
-  `CONTRACTS.md` before any body is written:
-  `(and (=> (and (<= pa pb) (<= pa pc)) (= result a)) (and (=> (and (not (and (<= pa pb) (<= pa pc))) (<= pb pc)) (= result b)) (=> (and (not (and (<= pa pb) (<= pa pc))) (> pb pc)) (= result c))))`,
-  with `pa`, `pb` and `pc` written out using `max` for absolute value.
-- **`at-pngf` (L1), filter generator, target covered.** `filt-at`: byte `i`
-  of the filtered stream (one type byte, then the row) from the raw raster.
+  `|p - c| = |a + b - 2c|`. No `pred-v`: no def may call a def of its own
+  module, so the dispatch on the filter type lives in the callers.
+- **`at-pngf` (L1), filter generators, target covered.** `none-at`,
+  `sub-at`, `up-at`, `avg-at`: byte `i` of the filtered stream (one type
+  byte, then the row) from the raw raster, one filter type on every row.
   Every input is a raw byte, so filtering is a `bytes-tabulate` over a
-  per-index generator, the same shape as the `at` modules.
-- **`png-unfilter` (L2), reconstruction, target shape-verified (F1).**
-  Unlike filtering, reconstruction is sequential: Sub, Average and Paeth read
-  the reconstructed byte to the left. It is a recursion over rows and bytes,
-  like the header scan drivers, so its post states lengths only. Expect this
-  to be the hard hole, and possibly a `refine` into a per-row function.
+  per-index generator, the same shape as the `at` modules. The edges fold
+  into the posts: on the first row the predictor of Paeth is `a`, in the
+  first `c` columns it is `b`.
+- **`at-paeth` (L1), `paeth-at`, target covered.** Its own module: its post
+  is the largest of the item, and the `at` modules showed that one module per
+  heavy generator keeps each within the default solver limits.
+- **`pngfilt` (L2).** `filter` (a `bytes-tabulate` over the generator of
+  `ft`, shape-verified, like `ops`) and `unfilter` (`def-shell`,
+  shape-verified, F1). Unlike filtering, reconstruction is sequential: Sub,
+  Average and Paeth read the reconstructed byte to the left. Expect
+  `unfilter` to be the hard hole, and possibly a `refine` into a per-row
+  function. A type byte above 4 gives no bytes.
+
+`tools/pngref.py` is the Python reference of the filters. `pngref.py
+contracts` evaluates every exact post on it: each must hold on the reference
+byte and fail on wrong ones (tests P3, P4).
 
 The question this item answers: under the default solver limits, does the
 per-index generator verify with an exact post, and does reconstruction verify
