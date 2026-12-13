@@ -2,6 +2,71 @@
 
 ## Next
 
+### PNG-FILTER-1: PNG row filters (a step towards PNG)
+
+Why: the Rust `png` crate, Chromium's PNG decoder since M139, is the natural
+comparison for this library, but PNM and Y4M have none of the parts where PNG
+decoders go wrong: inflate and the row filters. The filters come first. They
+are small integer kernels like `px`, so they can be covered, and they give a
+first number for the comparison. Inflate is a separate, later item.
+
+The filters (PNG spec, section 9). `a` is the byte `bpp` to the left, `b` the
+byte above, `c` the byte above and to the left. Each is 0 off the image's
+edge. `bpp` is the bytes per complete pixel, at least 1.
+
+| Type | Name | Predictor |
+|---|---|---|
+| 0 | None | 0 |
+| 1 | Sub | `a` |
+| 2 | Up | `b` |
+| 3 | Average | `(a + b) / 2`, rounded down |
+| 4 | Paeth | the one of `a`, `b`, `c` nearest `a + b - c`, ties in that order |
+
+Filtering computes `x - pred` mod 256 from raw bytes. Reconstruction (unfilter)
+computes `x + pred` mod 256, where `a` and `c` are already reconstructed.
+
+Modules:
+
+- **`pngf` (L0), kernels, target covered.** `paeth-v`, `avg-v`, `pred-v`
+  (dispatch on the filter type), `filt-v` and `recon-v` (mod 256). Paeth's
+  distances simplify: `|p - a| = |b - c|`, `|p - b| = |a - c|`,
+  `|p - c| = |a + b - 2c|`. A draft post for `paeth-v`, to be settled in
+  `CONTRACTS.md` before any body is written:
+  `(and (=> (and (<= pa pb) (<= pa pc)) (= result a)) (and (=> (and (not (and (<= pa pb) (<= pa pc))) (<= pb pc)) (= result b)) (=> (and (not (and (<= pa pb) (<= pa pc))) (> pb pc)) (= result c))))`,
+  with `pa`, `pb` and `pc` written out using `max` for absolute value.
+- **`at-pngf` (L1), filter generator, target covered.** `filt-at`: byte `i`
+  of the filtered stream (one type byte, then the row) from the raw raster.
+  Every input is a raw byte, so filtering is a `bytes-tabulate` over a
+  per-index generator, the same shape as the `at` modules.
+- **`png-unfilter` (L2), reconstruction, target shape-verified (F1).**
+  Unlike filtering, reconstruction is sequential: Sub, Average and Paeth read
+  the reconstructed byte to the left. It is a recursion over rows and bytes,
+  like the header scan drivers, so its post states lengths only. Expect this
+  to be the hard hole, and possibly a `refine` into a per-row function.
+
+The question this item answers: under the default solver limits, does the
+per-index generator verify with an exact post, and does reconstruction verify
+at all? That says whether the parts of PNG past the header are in reach.
+
+Plan, as for IMAGE-LIB-2: contracts in `CONTRACTS.md` first, then a holed
+skeleton, then agent fills with `tools/holes.py`, logged in `fills/`.
+
+Checks, with no new dependency:
+
+- Oracle: PngSuite images (each filter type, `bpp` 1 to 8, widths 1 to 3).
+  Python's `zlib` inflates the IDAT data, `png-unfilter` reconstructs it, and
+  the result must match ffmpeg's decode (`-f rawvideo`) byte for byte. A
+  round trip, `filt-at` then `png-unfilter`, must be the identity
+  (`check`/`for-all` in a props module).
+- Mutants of the covered kernels join the `RATE.json` sample. Paeth's tie
+  order is where equivalent mutants are most likely, and where the post is
+  most likely to be too weak.
+- Report covered share, refutation rate and decode speed beside the `png`
+  crate's (a short Rust bench, outside CI).
+
+Out of scope: inflate, CRC-32, Adam7 interlacing, palettes, 16-bit samples,
+APNG.
+
 ### Y4M encode in linear time
 
 `y4m.frames-out` builds the output by recursion, one level per frame, each
