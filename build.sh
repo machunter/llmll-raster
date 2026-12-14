@@ -66,9 +66,9 @@
 #                          every body of holed/ is one typed hole ?<fn>-body
 #                          of the declared return type
 # PNG-FILTER-1 (step 1: contracts and skeletons only, no root module yet):
-# every stage also checks the skeletons of pngf, at-pngf, at-paeth and
-# pngfilt the same way, and checks their exact posts against the Python
-# reference of the PNG filters:
+# every stage also checks the skeletons of pngf, at-pngf, at-avgk, at-avg,
+# pngunf, at-paeth and pngfilt the same way, and checks their exact posts
+# against the Python reference of the PNG filters:
 #   python3 -I tools/pngref.py contracts
 # The y4m-hdr kernels (is-digit, acc-digit, magic-byte, marker-byte, is-420,
 # frame-size) are required covered, its seven scan drivers shape-verified
@@ -123,8 +123,8 @@ fi
 python3 -I tools/contracts.py $(echo "$MODULES" | sed 's/ main//')
 python3 -I tools/contracts.py --holed y4m-hdr y4m
 python3 -I tools/holes.py check y4m-hdr y4m
-python3 -I tools/contracts.py --holed pngf at-pngf at-paeth pngfilt
-python3 -I tools/holes.py check pngf at-pngf at-paeth pngfilt
+python3 -I tools/contracts.py --holed pngf at-pngf at-avgk at-avg pngunf at-paeth pngfilt
+python3 -I tools/holes.py check pngf at-pngf at-avgk at-avg pngunf at-paeth pngfilt
 python3 -I tools/pngref.py contracts
 mkdir -p work
 rm -rf work/build
