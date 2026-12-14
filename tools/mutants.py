@@ -98,9 +98,10 @@ HERE = Path(__file__).resolve().parent.parent
 
 # The core modules outside ops, leaf first (Part A module table, at split in
 # five, y4m-hdr and y4m added by IMAGE-LIB-2, pngf, the PNG filter kernels,
-# by PNG-FILTER-1). main is the shell and ops is
+# and pngunf, the reconstruction (F1: only a covered split function is
+# mutated), by PNG-FILTER-1). main is the shell and ops is
 # not mutated.
-MODULES = ["px", "geom", "pngf", "at-px", "at-flip", "at-crop", "at-resize", "at-blur", "pnmhdr", "y4m-hdr", "pnm", "y4m"]
+MODULES = ["px", "geom", "pngf", "at-px", "at-flip", "at-crop", "at-resize", "at-blur", "pnmhdr", "y4m-hdr", "pngunf", "pnm", "y4m"]
 # Modules whose int results are 8-bit samples: constant result 255 too.
 SAMPLE_VALUED = ("px", "at-px", "at-flip", "at-crop", "at-resize", "at-blur", "pngf")
 # The fixed sample's modules: those that verify in seconds. Sorted, the first

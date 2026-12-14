@@ -490,3 +490,243 @@ def test_n7_build_sh_stage_png(tmp_path):
     assert bad.returncode != 0, out
     assert "refill pngf" in bad.stderr, out
     assert "verify:" not in bad.stdout, out
+
+
+# ---------------------------------------------------------------------------
+# Step 3: pngunf, the reconstruction, filled hole by hole by the swarm
+# (holed/pngunf.llmll, fills/pngunf.sexp; pngunf.llmll is generated).
+#
+# * U1: contracts.py pngunf matches, and classify gives unfilter
+#   shape-verified (F1), each split function covered or shape-verified.
+# * U2: `holes.py refill pngf pngunf` replays pngunf.llmll byte for byte; with
+#   one body changed in a copy it exits 1 naming pngunf.
+# * U3: `holes.py audit pngunf` passes, HOLES.md has a row per node, and the
+#   audit fails on a copy with unfilter's swarm records removed.
+# * U4: unfilter equals tools/pngref.py on P3's 33 rasters, filtered with a
+#   type per row (t_y = (y + seed) mod 5, seeds 0-4): 165 checks of `llmll
+#   test`. U5: a type byte 5 (row 0, and the last row) gives no bytes.
+# * U6 (x18): unfilter of each ffmpeg PNG's IDAT data equals ffmpeg's raw
+#   decode. U7: `pngff.py run --expect-wrong` makes that case differ.
+# * U8: the ratchet exempts pngunf (F1), splits included.
+# * U9: `build.sh --stage png` prints the pngunf class line and runs pngff.
+
+import ratchet  # noqa: E402
+
+UNF_IMPORTS = ("pngf",)
+
+
+def _unf_hole_copy(d: Path) -> Path:
+    """CONTRACTS.md, holed/, fills/ and the root pngf.llmll and pngunf.llmll in D."""
+    _png_hole_copy(d)
+    shutil.copy(REPO_ROOT / "pngunf.llmll", d / "pngunf.llmll")
+    return d
+
+
+def _change_a_body(path: Path) -> None:
+    """Change the first integer literal of a body (after a post line) of PATH,
+    a generated pngunf.llmll, by one."""
+    lines = path.read_text().split("\n")
+    seen_post = False
+    for i, ln in enumerate(lines):
+        if ln.lstrip().startswith("(post"):
+            seen_post = True
+            continue
+        if seen_post and not ln.lstrip().startswith(("(pre", ";;", "(def")):
+            m = re.compile(r"(?<![\w-])\d+").search(ln)
+            if m:
+                lines[i] = ln[:m.start()] + str(int(m.group()) + 1) + ln[m.end():]
+                path.write_text("\n".join(lines))
+                return
+    raise AssertionError("pngunf.llmll has no integer literal in a body")
+
+
+def _unf_classes(tmp: Path) -> dict[str, str]:
+    p = _tool("classify.py", "--work", str(tmp / "classify"), "--json", "pngunf")
+    assert p.returncode == 0, p.stdout + p.stderr
+    return {f"{r['module']}.{r['function']}": r["class"] for r in json.loads(p.stdout)}
+
+
+@needs_solver
+def test_u1_pngunf_classes(tmp_path):
+    """U1. contracts.py pngunf matches the root module, and classify gives
+    unfilter shape-verified, each split function covered or shape-verified."""
+    c = _tool("contracts.py", "pngunf")
+    assert c.returncode == 0, c.stdout + c.stderr
+    got = _unf_classes(tmp_path)
+    splits = holes.splits(REPO_ROOT, "pngunf")
+    assert set(got) == {"pngunf.unfilter"} | {f"pngunf.{f}" for f in splits}, got
+    assert got["pngunf.unfilter"] == "shape-verified", got
+    for f in splits:
+        assert got[f"pngunf.{f}"] in ("covered", "shape-verified"), (f, got)
+
+
+@needs_solver
+def test_u2_pngunf_replays(tmp_path):
+    """U2. `holes.py refill pngf pngunf` gives pngunf.llmll byte for byte;
+    with one body changed in a copy it exits 1 naming pngunf."""
+    ok = _tool("holes.py", "refill", *UNF_IMPORTS, "pngunf", "--work", str(tmp_path / "w1"))
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "refill: pngunf: pngunf.llmll equals the replay" in ok.stdout
+    d = _unf_hole_copy(tmp_path / "lib")
+    _change_a_body(d / "pngunf.llmll")
+    bad = _tool("holes.py", "--dir", str(d), "refill", *UNF_IMPORTS, "pngunf", "--work", str(tmp_path / "w2"))
+    assert bad.returncode == 1, bad.stdout + bad.stderr
+    assert "refill pngunf" in bad.stderr
+
+
+def test_u3_pngunf_hole_log_and_briefs(tmp_path):
+    """U3. `holes.py audit pngunf` passes on the repository, HOLES.md has a
+    row per node, and the audit fails on a copy with unfilter's swarm records
+    removed (b)."""
+    ok = _tool("holes.py", "audit", "pngunf")
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    nodes = [e["fn"] for e in holes._entries(REPO_ROOT, "pngunf")]
+    assert "unfilter" in nodes and set(nodes) == {"unfilter"} | set(holes.splits(REPO_ROOT, "pngunf")), nodes
+    rows = [ln.split(" | ")[1] for ln in (REPO_ROOT / "fills" / "HOLES.md").read_text().splitlines()
+            if ln.startswith("| pngunf |")]
+    assert sorted(rows) == sorted(nodes)
+    d = _unf_hole_copy(tmp_path / "lib")
+    _edit_log(d, lambda recs: [r for r in recs if not (r.get("phase") == "swarm" and r.get("module") == "pngunf"
+                                                       and r["fn"] == "unfilter")])
+    p = _tool("holes.py", "--dir", str(d), "audit", "pngunf")
+    assert p.returncode == 1 and p.stdout.startswith("audit: (b) unfilter"), p.stdout + p.stderr
+
+
+@pytest.fixture(scope="module")
+def pngunf_verified(tmp_path_factory):
+    """pngf and pngunf verified once in a scratch directory."""
+    d = tmp_path_factory.mktemp("pngunf") / "v"
+    d.mkdir()
+    for m in ("pngf", "pngunf"):
+        shutil.copy(REPO_ROOT / f"{m}.llmll", d / f"{m}.llmll")
+        v = subprocess.run([*holes.llmll_cmd(), "verify", "--trust-report", f"{m}.llmll"], cwd=d,
+                           capture_output=True, text=True, timeout=TIMEOUT_S)
+        assert v.returncode == 0, v.stdout + v.stderr
+    return d
+
+
+def _typed_stream(buf: bytes, s: int, h: int, c: int, seed: int) -> bytes:
+    """Row y of pngref.filter_raster(buf, s, h, c, (y + seed) mod 5): exact,
+    because a filtered row depends on raw rows y and y - 1 only."""
+    return b"".join(pngref.filter_raster(buf, s, h, c, (y + seed) % 5)[y * (s + 1):(y + 1) * (s + 1)]
+                    for y in range(h))
+
+
+def _unf_checks(cases: list[tuple[str, bytes, int, int, int, str]]) -> str:
+    """Module unfcheck: per case (name, f, s, h, c, want), a check that the
+    clause `want` (over `r`, unfilter's result) holds."""
+    out = [";; PNG-FILTER-1 U4/U5: pngunf.unfilter against tools/pngref.py.", "(module unfcheck",
+           "  (import pngunf)"]
+    for name, f, s, h, c, want in cases:
+        out.append(f'  (check "{name}" (for-all [x: int] (match (bytes-from-list {_list(f)}) '
+                   f"((Success f) (let [(r (pngunf.unfilter f {s} {h} {c}))] {want})) ((Error e) false))))")
+    out[-1] += ")"
+    return "\n".join(out) + "\n"
+
+
+def _list(xs) -> str:
+    return "[" + " ".join(str(x) for x in xs) + "]"
+
+
+def _run_checks(d: Path, text: str) -> dict:
+    (d / "unfcheck.llmll").write_text(text)
+    p = subprocess.run([*holes.llmll_cmd(), "--json", "test", "unfcheck.llmll"], cwd=d,
+                       capture_output=True, text=True, timeout=3 * TIMEOUT_S)
+    try:
+        return json.loads(p.stdout)
+    except ValueError:
+        raise AssertionError(p.stdout[-2000:] + p.stderr[-2000:])
+
+
+@needs_solver
+def test_u4_unfilter_equals_the_reference(pngunf_verified):
+    """U4. For seeds 0-4 and each of P3's 33 rasters, the stream with row
+    type (y + seed) mod 5 unfilters to the raster: 165 checks, every one
+    PBTPassed, every type 0-4 in every row position 0-2."""
+    cases, seen = [], set()
+    for seed in range(5):
+        for n, (buf, s, h, c) in enumerate(pngref.rasters()):
+            f = _typed_stream(buf, s, h, c, seed)
+            assert pngref.unfilter(f, s, h, c) == buf
+            seen |= {(y, f[y * (s + 1)]) for y in range(h)}
+            cases.append((f"u4 seed {seed} raster {n}", f, s, h, c,
+                          f"(= (bytes-to-list r) {_list(buf)})"))
+    assert len(cases) == 165 and seen == {(y, t) for y in range(3) for t in range(5)}, seen
+    d = _run_checks(pngunf_verified, _unf_checks(cases))
+    rs = d["results"]
+    assert len(rs) == 165, len(rs)
+    bad = [r for r in rs if r["status"] != "PBTPassed"]
+    assert not bad, bad[:5]
+    assert not d.get("failed") and not d.get("skipped"), d
+
+
+@needs_solver
+def test_u5_a_type_byte_above_4_gives_no_bytes(pngunf_verified):
+    """U5. The U4 streams of seed 0 with row 0's type byte set to 5, and
+    (h >= 2) the last row's: unfilter gives no bytes, as pngref.unfilter."""
+    cases = []
+    for n, (buf, s, h, c) in enumerate(pngref.rasters()):
+        for y in sorted({0, h - 1}):
+            f = bytearray(_typed_stream(buf, s, h, c, 0))
+            f[y * (s + 1)] = 5
+            assert pngref.unfilter(bytes(f), s, h, c) == b""
+            cases.append((f"u5 raster {n} row {y}", bytes(f), s, h, c, "(= (bytes-length r) 0)"))
+    d = _run_checks(pngunf_verified, _unf_checks(cases))
+    rs = d["results"]
+    assert len(rs) == len(cases) >= 33, len(rs)
+    bad = [r for r in rs if r["status"] != "PBTPassed"]
+    assert not bad, bad[:5]
+
+
+@pytest.fixture(scope="module")
+def unf_ffmpeg(pngunf_verified, ffmpeg_cases):
+    """The status of each ffmpeg case's pngunf check (pngff.checks), by one
+    `llmll --json test` run."""
+    _, rows = ffmpeg_cases
+    rs = [rows[pngff.case_id(*k)] for k in pngff.CASES]
+    return dict(zip((r["id"] for r in rs), pngff._test(pngunf_verified, rs, timeout=3 * TIMEOUT_S)))
+
+
+@needs_solver
+@needs_ffmpeg
+@pytest.mark.parametrize("case", [pngff.case_id(*k) for k in pngff.CASES])
+def test_u6_unfilter_equals_ffmpeg(unf_ffmpeg, case):
+    """U6. pngunf.unfilter of the inflated IDAT data equals ffmpeg's raw decode."""
+    assert unf_ffmpeg[case] == "PBTPassed", (case, unf_ffmpeg[case])
+
+
+@needs_solver
+@needs_ffmpeg
+def test_u7_a_wrong_expected_byte_fails(pngunf_verified, tmp_path):
+    """U7. `pngff.py run --expect-wrong 13x7-rgb24-paeth`: that case differs,
+    the other 17 are the same, exit 1."""
+    p = _tool("pngff.py", "run", str(pngunf_verified), str(tmp_path / "ff"), "--expect-wrong", "13x7-rgb24-paeth")
+    assert p.returncode == 1, p.stdout + p.stderr
+    assert "pngff: 13x7-rgb24-paeth DIFFERS" in p.stdout, p.stdout
+    assert "pngff: 17 of 18 the same" in p.stdout, p.stdout
+
+
+def test_u8_the_ratchet_exempts_pngunf():
+    """U8. pngunf is an F1 module: unfilter and each of its split functions
+    are exempt from the covered target, and a shape-verified class of each is
+    no ratchet failure."""
+    assert "pngunf" in ratchet.F1_MODULES
+    names = ["pngunf.unfilter"] + [f"pngunf.{f}" for f in holes.splits(REPO_ROOT, "pngunf")]
+    assert all(ratchet.exempt(n, REPO_ROOT) for n in names), names
+    fails, _ = ratchet.check_classes({n: "shape-verified" for n in names}, {}, {"pngunf"}, REPO_ROOT)
+    assert fails == [], fails
+
+
+@needs_solver
+@needs_ffmpeg
+def test_u9_build_sh_checks_pngunf(tmp_path):
+    """U9. `build.sh --stage png` on a copy prints the pngunf class line
+    (`pngunf.unfilter shape-verified`, from the pngunf block only) and runs
+    pngff on pngunf (`pngff: 18 of 18 the same`)."""
+    lib = _repo_copy(tmp_path / "image")
+    ok = subprocess.run(["sh", str(lib / "build.sh"), "--stage", "png"],
+                        capture_output=True, text=True, timeout=3 * TIMEOUT_S)
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "verify: pngunf" in ok.stdout, ok.stdout
+    assert "pngunf.unfilter shape-verified" in ok.stdout.splitlines(), ok.stdout
+    assert "pngff: 18 of 18 the same" in ok.stdout, ok.stdout

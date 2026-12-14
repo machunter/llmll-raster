@@ -33,13 +33,16 @@ magic-ok, marker-ok, find-param, num-end, num-val, field), by the same F1
 reasoning: an exact post would need a quantifier over the bytes they scan,
 and every function of `y4m` (the Y4M codec), by the F1 reasoning of `pnm`:
 an exact post of a decoder would also call an imported `def` in a post
-(POST-CALL-XMOD-1). `y4mprops` (the round-trip properties of y4m) is not a
+(POST-CALL-XMOD-1). PNG-FILTER-1 adds every function of `pngunf` (the PNG
+reconstruction, `unfilter`), by the same reasoning: an exact post of a
+decoder needs a sequential definition or an imported `def` in a post.
+`y4mprops` (the round-trip properties of y4m) is not a
 library module. A function split from a hole by the hole workflow (`tools/holes.py splits`,
 read from `fills/<module>.sexp` of the source directory) takes its parent's
 exemption: the split part of an F1 driver is F1 too. `ops` is outside the
 target and `main` is the shell; `video` (IMAGE-LIB-2) is the
 second shell, the Y4M commands, apart from `main` because a build's top-level
-names share one scope (LLMLL.md 8.5). A new function of `pnm` or `y4m` is exempt; a new
+names share one scope (LLMLL.md 8.5). A new function of `pnm`, `y4m` or `pngunf` is exempt; a new
 function anywhere else outside `ops` must be covered, or listed here by a
 reviewed edit.
 
@@ -73,7 +76,8 @@ NOT_LIBRARY = {"props", "y4mprops"}
 # and, IMAGE-LIB-2, video (the second shell, the Y4M commands).
 OUTSIDE = {"ops", "main", "video"}
 # F1 and the 2026-11-30 amendment: exempt from the covered target.
-F1_MODULES = {"pnm", "y4m"}
+# PNG-FILTER-1: pngunf (the PNG reconstruction), a decoder too.
+F1_MODULES = {"pnm", "y4m", "pngunf"}
 F1_FUNCTIONS = {"pnmhdr.skip-ws", "pnmhdr.num-end", "pnmhdr.num-val", "at-blur.blur-at",
                 # IMAGE-LIB-2: the y4m-hdr scan drivers (F1 reasoning).
                 "y4m-hdr.find-lf", "y4m-hdr.magic-ok", "y4m-hdr.marker-ok", "y4m-hdr.find-param",

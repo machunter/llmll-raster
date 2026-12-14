@@ -24,17 +24,21 @@
 #                          when ffmpeg is not on PATH, an error when CI is
 #                          set)
 #   ./build.sh --stage png the PNG modules with a root file only (PNG-FILTER-1:
-#                          pngf, the filter kernels, level L0), each required
-#                          covered
+#                          pngf, the filter kernels, level L0, each required
+#                          covered; pngunf, the reconstruction, level L1,
+#                          required shape-verified, then checked against
+#                          ffmpeg's PNG files: tools/pngff.py run; skipped
+#                          with a message when ffmpeg is not on PATH, an
+#                          error when CI is set)
 #   ./build.sh             every stage (the same as --stage 5; y4m-hdr and
 #                          y4m are verified after pnm, then the PNG modules,
 #                          before main)
 #   ./build.sh --refill [--stage S]
 #                          first replays the hole workflow (tools/holes.py
-#                          refill y4m-hdr y4m pngf: holed/ plus fills/,
-#                          patched in sequence, must give the root
-#                          y4m-hdr.llmll, y4m.llmll and pngf.llmll byte for
-#                          byte), then the stage
+#                          refill y4m-hdr y4m pngf pngunf: holed/ plus
+#                          fills/, patched in sequence, must give the root
+#                          y4m-hdr.llmll, y4m.llmll, pngf.llmll and
+#                          pngunf.llmll byte for byte), then the stage
 #   ./build.sh --mutants [ARGS]
 #                          the first 8 mutants of every covered function
 #                          and the refutation rate (tools/mutants.py ARGS;
@@ -47,7 +51,7 @@
 # <module>.llmll.verified.json from an earlier run, so modules verify one at
 # a time, leaf first. All verify output goes to work/ (scratch, ignored).
 #   level 0: px geom pngf
-#   level 1: at-px at-flip at-crop at-resize at-blur pnmhdr y4m-hdr
+#   level 1: at-px at-flip at-crop at-resize at-blur pnmhdr y4m-hdr pngunf
 #   level 2: ops pnm y4m
 #   shell:   main, then video (the Y4M commands; a program apart from main
 #            because a build's top-level names share one scope, LLMLL.md 8.5,
@@ -86,6 +90,11 @@
 # generated the same way (holed/pngf.llmll, fills/pngf.sexp) and every pngf
 # function is required covered, through the covered list below. The other
 # PNG modules join L7 as their holes are filled.
+# PNG-FILTER-1 (step 3): pngunf, the reconstruction (level L1, imports pngf
+# only), is generated the same way; unfilter is required shape-verified (F1:
+# sequential, like the pnm and y4m decoders), a function split from its hole
+# covered or shape-verified. Its bytes are then checked against ffmpeg's
+# decode of the PNG files of tools/pngff.py CASES.
 set -e
 cd "$(dirname "$0")"
 # The llmll binary: LLMLL_BIN, else LLMLL, else `llmll` on PATH. It must be
@@ -111,7 +120,7 @@ L1="at-px at-flip at-crop at-resize at-blur"
 L2="ops"
 L5="pnmhdr pnm"
 L6="y4m-hdr y4m"
-L7="pngf"
+L7="pngf pngunf"
 STAGE=all
 if [ "$1" = "--stage" ]; then
   STAGE=$2
@@ -153,7 +162,7 @@ done
 COVERED=
 for m in $MODULES; do
   case "$m" in
-    at-blur|ops|pnmhdr|pnm|y4m-hdr|y4m|main) ;;
+    at-blur|ops|pnmhdr|pnm|y4m-hdr|y4m|pngunf|main) ;;
     *) COVERED="$COVERED $m" ;;
   esac
 done
@@ -234,6 +243,38 @@ sys.exit(1 if bad or len(rs) < 4 or d["failed"] else 0)' work/y4mprops.json
       python3 -I tools/y4mff.py decode work/build work/y4mff
     else
       echo "y4mff: skipped: no ffmpeg on PATH"
+      if [ -n "$CI" ]; then exit 1; fi
+    fi
+    ;;
+esac
+case " $MODULES " in
+  *" pngunf "*)
+    # unfilter shape-verified (F1), a split function covered or shape-verified.
+    python3 -I tools/classify.py --json pngunf > work/classify-pngunf.json
+    python3 -I -c 'import json, sys
+sys.path.insert(0, "tools")
+import holes
+want = {"pngunf.unfilter": ("shape-verified",)}
+for f in holes.splits(holes.Path("."), "pngunf"):
+    want["pngunf." + f] = ("covered", "shape-verified")
+rows = json.load(open(sys.argv[1]))
+got = {r["module"] + "." + r["function"]: r["class"] for r in rows}
+bad = 0
+for k, v in sorted(got.items()):
+    print(k, v)
+    if v not in want.get(k, ()):
+        print("classify: " + k + " is " + v + ", want " + " or ".join(want.get(k, ("(not a pngunf function)",))))
+        bad += 1
+missing = sorted(set(want) - set(got))
+print("classify: missing", missing) if missing else None
+sys.exit(1 if bad or missing else 0)' work/classify-pngunf.json
+    # unfilter against ffmpeg: the IDAT data of each PNG of tools/pngff.py
+    # CASES, reconstructed by pngunf.unfilter, equals ffmpeg's raw decode.
+    if command -v ffmpeg >/dev/null 2>&1; then
+      rm -rf work/pngff
+      python3 -I tools/pngff.py run work/build work/pngff
+    else
+      echo "pngff: skipped: no ffmpeg on PATH"
       if [ -n "$CI" ]; then exit 1; fi
     fi
     ;;
