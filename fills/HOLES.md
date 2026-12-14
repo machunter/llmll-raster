@@ -34,3 +34,7 @@ Written by `tools/holes.py report` from `fills/hole-log.jsonl`. One row per node
 | y4m | dec-zero9 | 2 | dec-digits9 | 1 | PatchSuccess | y10r2 | dec-r2 | none | PatchSuccess |
 | y4m | frames-out | 0 | - | 1 | PatchSuccess | y11 | frames-out-r1 | none | PatchSuccess |
 | y4m | encode | 0 | - | 1 | PatchSuccess | y12 | encode-r1 | none | PatchSuccess |
+| pngf | paeth-v | 0 | - | 1 | PatchSuccess | p01 | paeth-v-r1 | none | PatchSuccess |
+| pngf | avg-v | 0 | - | 1 | PatchSuccess | p02 | avg-v-r1 | none | PatchSuccess |
+| pngf | filt-v | 0 | - | 1 | PatchSuccess | p03 | filt-v-r1 | none | PatchSuccess |
+| pngf | recon-v | 0 | - | 1 | PatchSuccess | p04 | recon-v-r1 | none | PatchSuccess |

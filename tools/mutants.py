@@ -32,8 +32,8 @@ only, never to a `pre`, `post` or `decreases`:
     `-`, `/` and `mod`. A swap at `+` or `*` is the same term by
     commutativity, so it is not generated.
  7. identity: the body becomes the first parameter of the result type.
- 8. constant result: `0` (and `255` in the sample-valued modules px and
-    at-*) for an int result; `true` and `false` for a bool result.
+ 8. constant result: `0` (and `255` in the sample-valued modules px,
+    at-* and pngf) for an int result; `true` and `false` for a bool result.
  9. generator: for an at-* generator, the body becomes a call to another
     at-* generator of the same signature, with the same arguments.
 10. subterm: each subexpression replaced by each of its immediate
@@ -97,11 +97,12 @@ import classify  # noqa: E402
 HERE = Path(__file__).resolve().parent.parent
 
 # The core modules outside ops, leaf first (Part A module table, at split in
-# five, y4m-hdr and y4m added by IMAGE-LIB-2). main is the shell and ops is
+# five, y4m-hdr and y4m added by IMAGE-LIB-2, pngf, the PNG filter kernels,
+# by PNG-FILTER-1). main is the shell and ops is
 # not mutated.
-MODULES = ["px", "geom", "at-px", "at-flip", "at-crop", "at-resize", "at-blur", "pnmhdr", "y4m-hdr", "pnm", "y4m"]
+MODULES = ["px", "geom", "pngf", "at-px", "at-flip", "at-crop", "at-resize", "at-blur", "pnmhdr", "y4m-hdr", "pnm", "y4m"]
 # Modules whose int results are 8-bit samples: constant result 255 too.
-SAMPLE_VALUED = ("px", "at-px", "at-flip", "at-crop", "at-resize", "at-blur")
+SAMPLE_VALUED = ("px", "at-px", "at-flip", "at-crop", "at-resize", "at-blur", "pngf")
 # The fixed sample's modules: those that verify in seconds. Sorted, the first
 # ten of their functions are blur-at (exempt, so its mutants are fallbacks or
 # refuted, never in the rate), the three at-px generators and six geom ones.

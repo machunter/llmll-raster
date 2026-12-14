@@ -1,0 +1,70 @@
+You fill one typed hole of the LLMLL module pngf of the llmll-raster
+library: the hole ?avg-v-body, the body of avg-v. Your label is p02.
+
+The contract (normative; you may not change it):
+-- contract begin --
+## pngf
+
+Level L0 (PNG-FILTER-1). The PNG filter kernels on 8-bit bytes (PNG section 9). Built through the hole workflow (`holed/pngf.llmll`, `fills/pngf.sexp`). Every function has an exact post and is in the covered target. `mod` is only ever applied to a nonnegative dividend.
+### avg-v
+- pre: `(and (and (>= a 0) (<= a 255)) (and (>= b 0) (<= b 255)))`
+- post: `(and (= result (/ (+ a b) 2)) (and (>= result 0) (<= result 255)))`
+- sig: `[a: int b: int] -> int`
+- does: The Average predictor: `(a + b) / 2`, rounded down.
+-- contract end --
+
+The checkout response for this hole (token, typing context, the contracts
+of the functions in scope):
+-- checkout begin --
+{"assumptions":null,"available_functions":[{"name":"paeth-v","params":[{"name":"a","type":"int"},{"name":"b","type":"int"},{"name":"c","type":"int"}],"post":"(and (=> (and (<= (max (- b c) (- c b)) (max (- a c) (- c a))) (<= (max (- b c) (- c b)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b))))) (= result a)) (and (=> (and (not (and (<= (max (- b c) (- c b)) (max (- a c) (- c a))) (<= (max (- b c) (- c b)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b)))))) (<= (max (- a c) (- c a)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b))))) (= result b)) (=> (and (not (and (<= (max (- b c) (- c b)) (max (- a c) (- c a))) (<= (max (- b c) (- c b)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b)))))) (> (max (- a c) (- c a)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b))))) (= result c))))","pre":"(and (and (>= a 0) (<= a 255)) (and (and (>= b 0) (<= b 255)) (and (>= c 0) (<= c 255))))","return_type":"int","returns":"int","status":"unfilled","tier":"asserted"},{"name":"avg-v","params":[{"name":"a","type":"int"},{"name":"b","type":"int"}],"post":"(and (= result (/ (+ a b) 2)) (and (>= result 0) (<= result 255)))","pre":"(and (and (>= a 0) (<= a 255)) (and (>= b 0) (<= b 255)))","return_type":"int","returns":"int","status":"hole","tier":"asserted"},{"name":"filt-v","params":[{"name":"x","type":"int"},{"name":"p","type":"int"}],"post":"(and (= result (mod (+ (- x p) 256) 256)) (and (>= result 0) (<= result 255)))","pre":"(and (and (>= x 0) (<= x 255)) (and (>= p 0) (<= p 255)))","return_type":"int","returns":"int","status":"unfilled","tier":"asserted"},{"name":"recon-v","params":[{"name":"f","type":"int"},{"name":"p","type":"int"}],"post":"(and (= result (mod (+ f p) 256)) (and (>= result 0) (<= result 255)))","pre":"(and (and (>= f 0) (<= f 255)) (and (>= p 0) (<= p 255)))","return_type":"int","returns":"int","status":"unfilled","tier":"asserted"},{"name":"bit-and","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bit-or","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bit-xor","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bit-shl","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bit-shr","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"string-from-code","params":[{"name":"p0","type":"int"}],"post":null,"pre":"(and (and (>= p0 0) (<= p0 1114111)) (or (< p0 55296) (> p0 57343)))","return_type":"string","returns":"string","status":"builtin","tier":null}],"brief_version":"0.12.3","consumed_guarantees":null,"contract_pre":"(and (and (>= a 0) (<= a 255)) (and (>= b 0) (<= b 255)))","expected_return_type":"int","hole_kind":"hole-named","in_scope":[{"name":"a","source":"param","type":"int"},{"name":"avg-v","source":"let-binding","type":"fn[2 args] -> int"},{"name":"b","source":"param","type":"int"},{"name":"filt-v","source":"let-binding","type":"fn[2 args] -> int"},{"name":"paeth-v","source":"let-binding","type":"fn[3 args] -> int"},{"name":"recon-v","source":"let-binding","type":"fn[2 args] -> int"}],"obligation_id":null,"path_condition":null,"pointer":"/statements/2/body","postcondition_goal":"(and (= result (/ (+ a b) 2)) (and (>= result 0) (<= result 255)))","source_hash":"c4772a6d5aa2ea77364810a60cca2a6e133c3ab863a60c539c7501e5cbc37bec","timestamp":"2026-12-14T05:33:40.329195Z","token":"5b41eb1fc62e488846a6bb47e96272504f7ecc2e2e77548e74a158ea8a1acad2","ttl":3600,"verified_hash":null}
+-- checkout end --
+
+Run every command from the directory $REPO (cd there first) with
+LLMLL_BIN=$LLMLL_BIN set. Your sandbox is work/swarm/pngf/avg-v-r1, a path relative to $REPO.
+Write files only inside work/swarm/pngf/avg-v-r1.
+
+To fill a hole: write one s-expression to work/swarm/pngf/avg-v-r1/body-avg-v.sexp and run
+  python3 -I tools/holes.py try pngf avg-v work/swarm/pngf/avg-v-r1/body-avg-v.sexp work/swarm/pngf/avg-v-r1 --agent p02
+Exit 0 (PatchSuccess) fills it. On exit 1, read the diagnostics in the
+result, change the body and try again.
+
+To split a hole whose body is too large to prove (def-shell holes only):
+write work/swarm/pngf/avg-v-r1/refine-avg-v.sexp with the body first, then 1 to 3 new
+functions that the body calls, each as
+  (def-shell NAME [params] -> TYPE (pre ...) (post ...) ?NAME-body)
+with (decreases ...) before the hole when NAME calls itself. Run
+  python3 -I tools/holes.py refine pngf avg-v work/swarm/pngf/avg-v-r1/refine-avg-v.sexp work/swarm/pngf/avg-v-r1 --agent p02
+then, for each new function, run
+  python3 -I tools/holes.py checkout pngf NAME work/swarm/pngf/avg-v-r1
+and fill its hole as above (use body-NAME.sexp). A new function's post
+must pin its result, as an equation or a biconditional: a post that a
+constant or identity body satisfies is rejected as vacuous. A new hole
+may be split once more; deeper splits are refused.
+  python3 -I tools/holes.py status work/swarm/pngf/avg-v-r1
+lists the open holes; the task is done when it lists none.
+
+Limits: at most 5 tries per hole, and 15 try or refine runs in all.
+
+For the language, read only these line ranges:
+- $LLMLL_DOCS/LLMLL.md lines 509-598 (def, def-shell,
+  recursion, result), 1131-1274 (verification scope, body-faithful
+  verification), 1342-1387 (holes), 2464-2645 (hole delegation,
+  JSON-Patch, checkout), 3524-3577 (bytes operations)
+- $LLMLL_DOCS/docs/getting-started.md lines 714-835
+  (checkout, patch, refine)
+Besides these, read only work/swarm/pngf/avg-v-r1/pngf.llmll and the files you write.
+
+Rules:
+- The body must be proved, not assumed: try uses --require-proof.
+- A def body calls no function of its own module. A def-shell body may
+  call the functions the checkout response lists, its own new functions,
+  and itself; the skeleton's decreases clause is fixed.
+- Guard every bytes-get and bytes-slice with the bound its precondition
+  needs. A run-time guard that repeats what a callee's post states is
+  allowed.
+- Write no string literal with an escape sequence; write a LF byte as
+  (bytes-make 1 10). fn is a reserved word.
+- Do not read the Python reference, the tests or other fills: the contract above is the specification. The PNG modules take s, the bytes of one row, not a width.
+
+Report: the holes still open (none on success), the last verdict per
+hole, the number of runs, and every new function you added.

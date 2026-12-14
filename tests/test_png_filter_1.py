@@ -265,3 +265,228 @@ def test_p10_a_brief_may_not_name_the_reference(toy_done, tmp_path):
             assert holes.audit_brief(REPO_ROOT, m, fn, brief) is None, (m, fn, holes.audit_brief(REPO_ROOT, m, fn, brief))
             n += 1
     assert n == 12
+
+
+# ---------------------------------------------------------------------------
+# Step 2: pngf, the four filter kernels, filled hole by hole by the swarm
+# (holed/pngf.llmll, fills/pngf.sexp; pngf.llmll is generated).
+#
+# * N1: contracts.py pngf matches, and classify gives the four kernels
+#   covered.
+# * N2: `holes.py refill pngf` replays holed/ and fills/ into pngf.llmll byte
+#   for byte; with one body changed in a copy it exits 1 naming pngf.
+# * N3: `holes.py audit pngf` passes, HOLES.md has a row per node, and the
+#   audit fails on a copy with one node's swarm records removed.
+# * N4: the kernels equal a table written from tools/pngref.py, by `llmll
+#   test` (paeth-v on {0,1,2,127,128,254,255}^3; avg-v, filt-v and recon-v on
+#   its square). N5: the same table with one entry off by one fails that
+#   check only.
+# * N6 (x4): each kernel has a refuted mutant, and no verified mutant that
+#   EQUIVALENT.md does not list.
+# * N7: `build.sh --stage png` verifies and classifies every L7 module with a
+#   root file, and `build.sh --refill --stage png` on a copy with one pngf
+#   body changed stops at `refill pngf`, before any verify.
+
+from test_image_lib_2 import _edit_log, _log, _mutants_of  # noqa: E402
+
+import mutants  # noqa: E402
+
+PNGF = FUNCTIONS["pngf"]
+GRID = (0, 1, 2, 127, 128, 254, 255)
+
+
+def _png_hole_copy(d: Path) -> Path:
+    """CONTRACTS.md, holed/, fills/ and the root pngf.llmll in D."""
+    d.mkdir(parents=True)
+    shutil.copy(REPO_ROOT / "CONTRACTS.md", d / "CONTRACTS.md")
+    for sub in ("holed", "fills"):
+        shutil.copytree(REPO_ROOT / sub, d / sub)
+    shutil.copy(REPO_ROOT / "pngf.llmll", d / "pngf.llmll")
+    return d
+
+
+def _change_recon_body(path: Path) -> None:
+    """Change the first integer literal of recon-v's body (after its post) in
+    PATH, a generated pngf.llmll, by one."""
+    text = path.read_text()
+    start = text.index("(def recon-v")
+    body = text.index("\n", text.index("(post", start))
+    m = re.compile(r"(?<![\w-])\d+").search(text, body)
+    assert m, "recon-v's body has no integer literal"
+    path.write_text(text[:m.start()] + str(int(m.group()) + 1) + text[m.end():])
+
+
+def _pngf_classes(tmp: Path) -> dict[str, str]:
+    p = _tool("classify.py", "--work", str(tmp / "classify"), "--json", "pngf")
+    assert p.returncode == 0, p.stdout + p.stderr
+    return {f"{r['module']}.{r['function']}": r["class"] for r in json.loads(p.stdout)}
+
+
+@needs_solver
+def test_n1_pngf_classes(tmp_path):
+    """N1. contracts.py pngf matches the root module, and classify gives the
+    four kernels covered."""
+    c = _tool("contracts.py", "pngf")
+    assert c.returncode == 0, c.stdout + c.stderr
+    got = _pngf_classes(tmp_path)
+    assert got == {f"pngf.{f}": "covered" for f in PNGF}, got
+
+
+@needs_solver
+def test_n2_pngf_replays(tmp_path):
+    """N2. `holes.py refill pngf` gives pngf.llmll byte for byte; with one
+    body changed in a copy it exits 1 naming pngf."""
+    ok = _tool("holes.py", "refill", "pngf", "--work", str(tmp_path / "w1"))
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "refill: pngf: pngf.llmll equals the replay" in ok.stdout
+    d = _png_hole_copy(tmp_path / "lib")
+    _change_recon_body(d / "pngf.llmll")
+    bad = _tool("holes.py", "--dir", str(d), "refill", "pngf", "--work", str(tmp_path / "w2"))
+    assert bad.returncode == 1, bad.stdout + bad.stderr
+    assert "refill pngf" in bad.stderr
+
+
+def test_n3_pngf_hole_log_and_briefs(tmp_path):
+    """N3. `holes.py audit pngf` passes on the repository, HOLES.md has a row
+    per node, and the audit fails on a copy with paeth-v's swarm records
+    removed (b)."""
+    ok = _tool("holes.py", "audit", "pngf")
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    nodes = [e["fn"] for e in holes._entries(REPO_ROOT, "pngf")]
+    assert sorted(nodes) == sorted(PNGF), nodes
+    rows = [ln.split(" | ")[1] for ln in (REPO_ROOT / "fills" / "HOLES.md").read_text().splitlines()
+            if ln.startswith("| pngf |")]
+    assert sorted(rows) == sorted(nodes)
+    d = _png_hole_copy(tmp_path / "lib")
+    _edit_log(d, lambda recs: [r for r in recs if not (r.get("phase") == "swarm" and r.get("module") == "pngf"
+                                                       and r["fn"] == "paeth-v")])
+    p = _tool("holes.py", "--dir", str(d), "audit", "pngf")
+    assert p.returncode == 1 and p.stdout.startswith("audit: (b) paeth-v"), p.stdout + p.stderr
+
+
+def _kernel_table() -> dict[str, list[str]]:
+    """Per kernel, the (= (pngf.<k> ...) <ref>) clauses from tools/pngref.py."""
+    t = {k: [] for k in PNGF}
+    for a in GRID:
+        for b in GRID:
+            for c in GRID:
+                t["paeth-v"].append(f"(= (pngf.paeth-v {a} {b} {c}) {pngref.paeth(a, b, c)})")
+            t["avg-v"].append(f"(= (pngf.avg-v {a} {b}) {pngref._pred(3, a, b, 0)})")
+            t["filt-v"].append(f"(= (pngf.filt-v {a} {b}) {(a - b) % 256})")
+            t["recon-v"].append(f"(= (pngf.recon-v {a} {b}) {(a + b) % 256})")
+    return t
+
+
+def _conj(xs: list[str]) -> str:
+    return xs[0] if len(xs) == 1 else f"(and {xs[0]}\n      {_conj(xs[1:])})"
+
+
+def _kernel_check_text(table: dict[str, list[str]]) -> str:
+    out = [";; PNG-FILTER-1 N4: the pngf kernels on a grid, from tools/pngref.py.",
+           "(module pngfcheck", "  (import pngf)"]
+    for k, xs in table.items():
+        out.append(f'  (check "{k}: {len(xs)} values of the reference" :subject {k}')
+        out.append(f"    (for-all [x: int]\n      {_conj(xs)}))")
+    out[-1] += ")"
+    return "\n".join(out) + "\n"
+
+
+@pytest.fixture(scope="module")
+def pngf_verified(tmp_path_factory):
+    """pngf verified once in a scratch directory."""
+    d = tmp_path_factory.mktemp("pngf") / "v"
+    d.mkdir()
+    shutil.copy(REPO_ROOT / "pngf.llmll", d / "pngf.llmll")
+    v = subprocess.run([*holes.llmll_cmd(), "verify", "--trust-report", "pngf.llmll"], cwd=d,
+                       capture_output=True, text=True, timeout=TIMEOUT_S)
+    assert v.returncode == 0, v.stdout + v.stderr
+    return d
+
+
+def _kernel_check(d: Path, text: str) -> dict:
+    (d / "pngfcheck.llmll").write_text(text)
+    p = subprocess.run([*holes.llmll_cmd(), "--json", "test", "pngfcheck.llmll"], cwd=d,
+                       capture_output=True, text=True, timeout=TIMEOUT_S)
+    return json.loads(p.stdout)
+
+
+@needs_solver
+def test_n4_kernels_equal_the_reference(pngf_verified):
+    """N4. The four kernel checks of the reference table, all PBTPassed,
+    none failed or skipped."""
+    table = _kernel_table()
+    assert len(table["paeth-v"]) == 343 and all(len(table[k]) == 49 for k in PNGF[1:])
+    d = _kernel_check(pngf_verified, _kernel_check_text(table))
+    rs = d["results"]
+    assert len(rs) == 4, rs
+    assert all(r["status"] == "PBTPassed" for r in rs), rs
+    assert not d.get("failed") and not d.get("skipped"), d
+    for k in PNGF:
+        assert sum(r["description"].startswith(k + ":") for r in rs) == 1, (k, rs)
+
+
+@needs_solver
+def test_n5_a_wrong_table_entry_fails(pngf_verified):
+    """N5. The same table with paeth-v's (255, 0, 128) entry off by one: that
+    check is PBTFailed, the other three pass."""
+    table = _kernel_table()
+    old = f"(= (pngf.paeth-v 255 0 128) {pngref.paeth(255, 0, 128)})"
+    k = table["paeth-v"].index(old)
+    table["paeth-v"][k] = f"(= (pngf.paeth-v 255 0 128) {pngref.paeth(255, 0, 128) + 1})"
+    rs = _kernel_check(pngf_verified, _kernel_check_text(table))["results"]
+    st = {r["description"].split(":")[0]: r["status"] for r in rs}
+    assert st["paeth-v"] == "PBTFailed", rs
+    assert all(v == "PBTPassed" for k, v in st.items() if k != "paeth-v") and len(st) == 4, rs
+
+
+@pytest.fixture(scope="module")
+def pngf_mutants(tmp_path_factory):
+    """One mutants.py run: the default selection of the four pngf kernels, in
+    a copy; the parsed mutants.jsonl."""
+    t = tmp_path_factory.mktemp("pngf-mutants")
+    lib = _repo_copy(t / "lib")
+    p = subprocess.run(["python3", "-I", str(lib / "tools" / "mutants.py"), "--dir", str(lib),
+                        "--work", str(t / "w"), "--only", *[f"pngf.{f}" for f in PNGF], "pngf"],
+                       capture_output=True, text=True, timeout=12 * TIMEOUT_S)
+    assert p.returncode in (0, 1), p.stdout + p.stderr
+    recs = _log(t / "w" / "mutants.jsonl")
+    equiv = set(mutants.equivalents(REPO_ROOT / "EQUIVALENT.md"))
+    return recs, equiv
+
+
+@needs_solver
+@pytest.mark.parametrize("fn", PNGF)
+def test_n6_each_pngf_kernel_has_a_refuted_mutant(fn, pngf_mutants):
+    """N6. Each pngf kernel has a refuted mutant, and no verified mutant that
+    EQUIVALENT.md does not list."""
+    recs, equiv = pngf_mutants
+    _mutants_of(recs, equiv, f"pngf.{fn}")
+
+
+@needs_solver
+def test_n7_build_sh_stage_png(tmp_path):
+    """N7. `build.sh --stage png` on a copy verifies every L7 module of
+    build.sh, and every PNG module with a root file is in L7, and prints a
+    covered class line for each of its kernels; `build.sh --refill --stage
+    png` on a copy with one pngf.llmll body changed exits non-zero, names
+    `refill pngf` on stderr and prints no verify line."""
+    lib = _repo_copy(tmp_path / "image")
+    l7 = re.search(r'^L7="([^"]*)"$', (lib / "build.sh").read_text(), re.M)
+    assert l7, "build.sh has no L7 line"
+    rooted = [m for m in MODULES if (REPO_ROOT / f"{m}.llmll").exists()]
+    assert rooted and set(rooted) <= set(l7.group(1).split()), (rooted, l7.group(1))
+    ok = subprocess.run(["sh", str(lib / "build.sh"), "--stage", "png"],
+                        capture_output=True, text=True, timeout=3 * TIMEOUT_S)
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "verify: px" not in ok.stdout
+    for m in rooted:
+        assert f"verify: {m}" in ok.stdout, (m, ok.stdout)
+    for f in PNGF:
+        assert f"pngf.{f} covered" in ok.stdout, (f, ok.stdout)
+    _change_recon_body(lib / "pngf.llmll")
+    bad = subprocess.run(["sh", str(lib / "build.sh"), "--refill", "--stage", "png"],
+                         capture_output=True, text=True, timeout=3 * TIMEOUT_S)
+    out = bad.stdout + bad.stderr
+    assert bad.returncode != 0, out
+    assert "refill pngf" in bad.stderr, out
+    assert "verify:" not in bad.stdout, out
