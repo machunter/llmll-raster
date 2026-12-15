@@ -29,16 +29,19 @@
 #                          required shape-verified, then checked against
 #                          ffmpeg's PNG files: tools/pngff.py run; skipped
 #                          with a message when ffmpeg is not on PATH, an
-#                          error when CI is set)
+#                          error when CI is set; the generators at-pngf,
+#                          at-avgk and at-avg, level L1, each required
+#                          covered, then the generator round trip through
+#                          unfilter: pngprops.llmll, llmll test)
 #   ./build.sh             every stage (the same as --stage 5; y4m-hdr and
 #                          y4m are verified after pnm, then the PNG modules,
 #                          before main)
 #   ./build.sh --refill [--stage S]
 #                          first replays the hole workflow (tools/holes.py
-#                          refill y4m-hdr y4m pngf pngunf: holed/ plus
-#                          fills/, patched in sequence, must give the root
-#                          y4m-hdr.llmll, y4m.llmll, pngf.llmll and
-#                          pngunf.llmll byte for byte), then the stage
+#                          refill y4m-hdr y4m pngf pngunf at-pngf at-avgk
+#                          at-avg: holed/ plus fills/, patched in sequence,
+#                          must give the root y4m-hdr.llmll, y4m.llmll and
+#                          the PNG modules byte for byte), then the stage
 #   ./build.sh --mutants [ARGS]
 #                          the first 8 mutants of every covered function
 #                          and the refutation rate (tools/mutants.py ARGS;
@@ -52,6 +55,7 @@
 # a time, leaf first. All verify output goes to work/ (scratch, ignored).
 #   level 0: px geom pngf
 #   level 1: at-px at-flip at-crop at-resize at-blur pnmhdr y4m-hdr pngunf
+#            at-pngf at-avgk at-avg (at-avg after at-avgk, its import)
 #   level 2: ops pnm y4m
 #   shell:   main, then video (the Y4M commands; a program apart from main
 #            because a build's top-level names share one scope, LLMLL.md 8.5,
@@ -95,6 +99,12 @@
 # sequential, like the pnm and y4m decoders), a function split from its hole
 # covered or shape-verified. Its bytes are then checked against ffmpeg's
 # decode of the PNG files of tools/pngff.py CASES.
+# PNG-FILTER-1 (step 4): the per-index generators of filter types 0 to 3,
+# at-pngf (none-at, sub-at, up-at), at-avgk (avg-k, the Average kernel) and
+# at-avg (avg-at; level L1, after at-avgk), are generated the same way and
+# every one is required covered, through the covered list below. With at-avg
+# and pngunf built, the round trip of each generator through unfilter runs
+# (pngprops.llmll, llmll test; not a library module).
 set -e
 cd "$(dirname "$0")"
 # The llmll binary: LLMLL_BIN, else LLMLL, else `llmll` on PATH. It must be
@@ -120,7 +130,7 @@ L1="at-px at-flip at-crop at-resize at-blur"
 L2="ops"
 L5="pnmhdr pnm"
 L6="y4m-hdr y4m"
-L7="pngf pngunf"
+L7="pngf pngunf at-pngf at-avgk at-avg"
 STAGE=all
 if [ "$1" = "--stage" ]; then
   STAGE=$2
@@ -277,6 +287,25 @@ sys.exit(1 if bad or missing else 0)' work/classify-pngunf.json
       echo "pngff: skipped: no ffmpeg on PATH"
       if [ -n "$CI" ]; then exit 1; fi
     fi
+    ;;
+esac
+case " $MODULES " in
+  *" at-avg "*)
+    case " $MODULES " in
+      *" pngunf "*)
+        echo "test: pngprops"
+        # The JSON check below decides: every round-trip property must
+        # pass, none skipped, at least the five of pngprops.llmll.
+        ( cd work/build && "$LLMLL" --json test pngprops.llmll ) > work/pngprops.json || true
+        python3 -I -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+rs = d["results"]
+for r in rs:
+    print("props:", r["status"], r["description"])
+bad = [r for r in rs if r["status"] != "PBTPassed"]
+sys.exit(1 if bad or len(rs) < 5 or d["failed"] else 0)' work/pngprops.json
+        ;;
+    esac
     ;;
 esac
 case " $MODULES " in

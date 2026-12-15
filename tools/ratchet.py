@@ -36,8 +36,9 @@ an exact post of a decoder would also call an imported `def` in a post
 (POST-CALL-XMOD-1). PNG-FILTER-1 adds every function of `pngunf` (the PNG
 reconstruction, `unfilter`), by the same reasoning: an exact post of a
 decoder needs a sequential definition or an imported `def` in a post.
-`y4mprops` (the round-trip properties of y4m) is not a
-library module. A function split from a hole by the hole workflow (`tools/holes.py splits`,
+`y4mprops` (the round-trip properties of y4m) and, PNG-FILTER-1,
+`pngprops` (the round trip of the PNG filter generators through `unfilter`)
+are not library modules. A function split from a hole by the hole workflow (`tools/holes.py splits`,
 read from `fills/<module>.sexp` of the source directory) takes its parent's
 exemption: the split part of an F1 driver is F1 too. `ops` is outside the
 target and `main` is the shell; `video` (IMAGE-LIB-2) is the
@@ -70,8 +71,9 @@ import holes  # noqa: E402
 HERE = Path(__file__).resolve().parent.parent
 
 # Sources in DIR that are not library modules: the PBT properties of step 4
-# and, IMAGE-LIB-2, the y4m round-trip properties.
-NOT_LIBRARY = {"props", "y4mprops"}
+# and, IMAGE-LIB-2, the y4m round-trip properties; PNG-FILTER-1, the round
+# trip of the PNG filter generators through unfilter.
+NOT_LIBRARY = {"props", "y4mprops", "pngprops"}
 # Outside the covered target: ops (L2, shape-verified by design), main (shell)
 # and, IMAGE-LIB-2, video (the second shell, the Y4M commands).
 OUTSIDE = {"ops", "main", "video"}

@@ -469,7 +469,9 @@ def test_n7_build_sh_stage_png(tmp_path):
     build.sh, and every PNG module with a root file is in L7, and prints a
     covered class line for each of its kernels; `build.sh --refill --stage
     png` on a copy with one pngf.llmll body changed exits non-zero, names
-    `refill pngf` on stderr and prints no verify line."""
+    `refill pngf` on stderr and prints no verify line. Step 4: once at-avg
+    has a root file, it also runs the pngprops round trip (`test:
+    pngprops`)."""
     lib = _repo_copy(tmp_path / "image")
     l7 = re.search(r'^L7="([^"]*)"$', (lib / "build.sh").read_text(), re.M)
     assert l7, "build.sh has no L7 line"
@@ -483,6 +485,9 @@ def test_n7_build_sh_stage_png(tmp_path):
         assert f"verify: {m}" in ok.stdout, (m, ok.stdout)
     for f in PNGF:
         assert f"pngf.{f} covered" in ok.stdout, (f, ok.stdout)
+    # Step 4: with at-avg (and pngunf) built, the generator round trip runs.
+    if (REPO_ROOT / "at-avg.llmll").exists():
+        assert "test: pngprops" in ok.stdout.splitlines(), ok.stdout
     _change_recon_body(lib / "pngf.llmll")
     bad = subprocess.run(["sh", str(lib / "build.sh"), "--refill", "--stage", "png"],
                          capture_output=True, text=True, timeout=3 * TIMEOUT_S)
@@ -730,3 +735,276 @@ def test_u9_build_sh_checks_pngunf(tmp_path):
     assert "verify: pngunf" in ok.stdout, ok.stdout
     assert "pngunf.unfilter shape-verified" in ok.stdout.splitlines(), ok.stdout
     assert "pngff: 18 of 18 the same" in ok.stdout, ok.stdout
+
+
+# ---------------------------------------------------------------------------
+# Step 4: the generators of filter types 0 to 3, filled hole by hole by the
+# swarm: at-pngf (none-at, sub-at, up-at), at-avgk (avg-k, the Average
+# kernel) and at-avg (avg-at), each generated from holed/ and fills/; and
+# pngprops.llmll, the generator round trip through unfilter (by hand).
+#
+# * G1: contracts.py at-pngf at-avgk at-avg matches, and classify gives the
+#   five functions covered.
+# * G2: `holes.py refill pngf at-pngf at-avgk at-avg` replays the three
+#   modules byte for byte; with one at-pngf body changed in a copy it exits 1
+#   naming at-pngf.
+# * G3: `holes.py audit` passes for each module, HOLES.md has a row per node,
+#   and the audit of at-pngf fails on a copy with none-at's swarm records
+#   removed.
+# * G4: the four generators equal tools/pngref.py filter_raster on P3's 33
+#   rasters, one equality per index (132 checks of `llmll test`). G4k: avg-k
+#   equals the reference at every k with k >= s and k >= c. G5: one wrong
+#   byte in G4's table fails that check only.
+# * G6 (x5): each function has a refuted mutant, and no verified mutant that
+#   EQUIVALENT.md does not list.
+# * G7: pngprops.llmll passes (5 checks). G8: a copy whose round-trip checks
+#   compare with (bytes-make (* s h) 0) fails those four checks.
+
+GEN_MODULES = ("at-pngf", "at-avgk", "at-avg")
+GENS = {0: "at-pngf.none-at", 1: "at-pngf.sub-at", 2: "at-pngf.up-at", 3: "at-avg.avg-at"}
+GEN_FNS = [f"{m}.{f}" for m in GEN_MODULES for f in FUNCTIONS[m]]
+
+
+def _gen_hole_copy(d: Path) -> Path:
+    """CONTRACTS.md, holed/, fills/ and the root pngf and generator modules in D."""
+    _png_hole_copy(d)
+    for m in GEN_MODULES:
+        shutil.copy(REPO_ROOT / f"{m}.llmll", d / f"{m}.llmll")
+    return d
+
+
+@needs_solver
+def test_g1_generator_classes(tmp_path):
+    """G1. contracts.py at-pngf at-avgk at-avg matches the root modules, and
+    classify gives the five functions covered."""
+    c = _tool("contracts.py", *GEN_MODULES)
+    assert c.returncode == 0, c.stdout + c.stderr
+    p = _tool("classify.py", "--work", str(tmp_path / "classify"), "--json", *GEN_MODULES)
+    assert p.returncode == 0, p.stdout + p.stderr
+    got = {f"{r['module']}.{r['function']}": r["class"] for r in json.loads(p.stdout)}
+    assert got == {n: "covered" for n in GEN_FNS}, got
+
+
+@needs_solver
+def test_g2_generators_replay(tmp_path):
+    """G2. `holes.py refill pngf at-pngf at-avgk at-avg` gives each of the
+    three modules byte for byte; with one at-pngf body changed in a copy it
+    exits 1 naming at-pngf."""
+    ok = _tool("holes.py", "refill", "pngf", *GEN_MODULES, "--work", str(tmp_path / "w1"))
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    for m in GEN_MODULES:
+        assert f"refill: {m}: {m}.llmll equals the replay" in ok.stdout, (m, ok.stdout)
+    d = _gen_hole_copy(tmp_path / "lib")
+    _change_a_body(d / "at-pngf.llmll")
+    bad = _tool("holes.py", "--dir", str(d), "refill", "pngf", *GEN_MODULES, "--work", str(tmp_path / "w2"))
+    assert bad.returncode == 1, bad.stdout + bad.stderr
+    assert "refill at-pngf" in bad.stderr, bad.stdout + bad.stderr
+
+
+def test_g3_generator_hole_logs_and_briefs(tmp_path):
+    """G3. `holes.py audit` passes for at-pngf, at-avgk and at-avg, HOLES.md
+    has a row per node of each, and the audit of at-pngf fails on a copy with
+    none-at's swarm records removed (b)."""
+    for m in GEN_MODULES:
+        ok = _tool("holes.py", "audit", m)
+        assert ok.returncode == 0, (m, ok.stdout + ok.stderr)
+        nodes = [e["fn"] for e in holes._entries(REPO_ROOT, m)]
+        assert sorted(nodes) == sorted(FUNCTIONS[m]), (m, nodes)
+        rows = [ln.split(" | ")[1] for ln in (REPO_ROOT / "fills" / "HOLES.md").read_text().splitlines()
+                if ln.startswith(f"| {m} |")]
+        assert sorted(rows) == sorted(nodes), (m, rows)
+    d = _gen_hole_copy(tmp_path / "lib")
+    _edit_log(d, lambda recs: [r for r in recs if not (r.get("phase") == "swarm" and r.get("module") == "at-pngf"
+                                                       and r["fn"] == "none-at")])
+    p = _tool("holes.py", "--dir", str(d), "audit", "at-pngf")
+    assert p.returncode == 1 and p.stdout.startswith("audit: (b) none-at"), p.stdout + p.stderr
+
+
+@pytest.fixture(scope="module")
+def gen_verified(tmp_path_factory):
+    """pngf, pngunf and the three generator modules verified once, leaf
+    first, in a scratch directory, with pngprops.llmll beside them."""
+    d = tmp_path_factory.mktemp("gen") / "v"
+    d.mkdir()
+    for m in ("pngf", "pngunf", *GEN_MODULES):
+        shutil.copy(REPO_ROOT / f"{m}.llmll", d / f"{m}.llmll")
+        v = subprocess.run([*holes.llmll_cmd(), "verify", "--trust-report", f"{m}.llmll"], cwd=d,
+                           capture_output=True, text=True, timeout=TIMEOUT_S)
+        assert v.returncode == 0, v.stdout + v.stderr
+    shutil.copy(REPO_ROOT / "pngprops.llmll", d / "pngprops.llmll")
+    return d
+
+
+def _gen_table() -> list[tuple[str, bytes, list[str]]]:
+    """Per raster of P3 and filter type 0-3: (name, buf, the clauses
+    (= (<gen> b S H C i) <ref>) at every index of the filtered stream)."""
+    out = []
+    for n, (buf, s, h, c) in enumerate(pngref.rasters()):
+        for ft, gen in GENS.items():
+            ref = pngref.filter_raster(buf, s, h, c, ft)
+            assert len(ref) == h * (s + 1)
+            out.append((f"g4 {gen} raster {n}", buf,
+                        [f"(= ({gen} b {s} {h} {c} {i}) {v})" for i, v in enumerate(ref)]))
+    return out
+
+
+def _avgk_table() -> list[tuple[str, bytes, list[str]]]:
+    """Per raster of P3 with a valid k: (= (at-avgk.avg-k b S C k) <ref>) at
+    every k with k >= s and k >= c."""
+    out = []
+    for n, (buf, s, h, c) in enumerate(pngref.rasters()):
+        ks = range(max(s, c), s * h)
+        if ks:
+            out.append((f"g4k raster {n}", buf,
+                        [f"(= (at-avgk.avg-k b {s} {c} {k}) {(buf[k] - (buf[k - c] + buf[k - s]) // 2) % 256})"
+                         for k in ks]))
+    return out
+
+
+def _gen_check_text(table: list[tuple[str, bytes, list[str]]]) -> str:
+    out = [";; PNG-FILTER-1 G4: the generators against tools/pngref.py.", "(module gencheck",
+           "  (import at-pngf)", "  (import at-avgk)", "  (import at-avg)"]
+    for name, buf, xs in table:
+        out.append(f'  (check "{name}" (for-all [x: int] (match (bytes-from-list {_list(buf)}) '
+                   f"((Success b) {_conj(xs)}) ((Error e) false))))")
+    out[-1] += ")"
+    return "\n".join(out) + "\n"
+
+
+def _gen_check(d: Path, text: str) -> dict:
+    (d / "gencheck.llmll").write_text(text)
+    p = subprocess.run([*holes.llmll_cmd(), "--json", "test", "gencheck.llmll"], cwd=d,
+                       capture_output=True, text=True, timeout=3 * TIMEOUT_S)
+    try:
+        return json.loads(p.stdout)
+    except ValueError:
+        raise AssertionError(p.stdout[-2000:] + p.stderr[-2000:])
+
+
+def _all_pass(d: dict, n: int) -> None:
+    rs = d["results"]
+    assert len(rs) == n, len(rs)
+    bad = [r for r in rs if r["status"] != "PBTPassed"]
+    assert not bad, bad[:5]
+    assert not d.get("failed") and not d.get("skipped"), d
+
+
+@needs_solver
+def test_g4_generators_equal_the_reference(gen_verified):
+    """G4. The four generators equal pngref.filter_raster at every index of
+    P3's 33 rasters: 132 checks, every one PBTPassed, none failed or
+    skipped."""
+    table = _gen_table()
+    assert len(table) == 132
+    _all_pass(_gen_check(gen_verified, _gen_check_text(table)), len(table))
+
+
+@needs_solver
+def test_g4k_avg_k_equals_the_reference(gen_verified):
+    """G4k. avg-k equals the reference at every k with k >= s and k >= c, per
+    raster of P3 with such a k: every check PBTPassed."""
+    table = _avgk_table()
+    assert len(table) >= 22
+    d = _gen_check(gen_verified, _gen_check_text(table))
+    rs = d["results"]
+    assert len(rs) == len(table), len(rs)
+    bad = [r for r in rs if r["status"] != "PBTPassed"]
+    assert not bad, bad[:5]
+    assert not d.get("failed") and not d.get("skipped"), d
+
+
+@needs_solver
+def test_g5_a_wrong_byte_fails(gen_verified):
+    """G5. G4's table with one byte of sub-at on raster 4 off by one: that
+    check is PBTFailed, the others pass."""
+    table = _gen_table()
+    k = next(i for i, (name, _, _) in enumerate(table) if name == "g4 at-pngf.sub-at raster 4")
+    name, buf, xs = table[k]
+    m = re.fullmatch(r"\(= (.*) (\d+)\)", xs[-1])
+    xs = xs[:-1] + [f"(= {m.group(1)} {(int(m.group(2)) + 1) % 256})"]
+    table[k] = (name, buf, xs)
+    rs = _gen_check(gen_verified, _gen_check_text(table))["results"]
+    st = {r["description"]: r["status"] for r in rs}
+    assert st[name] == "PBTFailed", st[name]
+    assert len(st) == len(table) and all(v == "PBTPassed" for n, v in st.items() if n != name), rs
+
+
+@pytest.fixture(scope="module")
+def gen_mutants(tmp_path_factory):
+    """One mutants.py run: the default selection of the five generator
+    functions, in a copy; the parsed mutants.jsonl."""
+    t = tmp_path_factory.mktemp("gen-mutants")
+    lib = _repo_copy(t / "lib")
+    p = subprocess.run(["python3", "-I", str(lib / "tools" / "mutants.py"), "--dir", str(lib),
+                        "--work", str(t / "w"), "--only", *GEN_FNS, *GEN_MODULES],
+                       capture_output=True, text=True, timeout=12 * TIMEOUT_S)
+    assert p.returncode in (0, 1), p.stdout + p.stderr
+    recs = _log(t / "w" / "mutants.jsonl")
+    equiv = set(mutants.equivalents(REPO_ROOT / "EQUIVALENT.md"))
+    return recs, equiv
+
+
+@needs_solver
+@pytest.mark.parametrize("fn", GEN_FNS)
+def test_g6_each_generator_has_a_refuted_mutant(fn, gen_mutants):
+    """G6. Each of the five functions has a refuted mutant, and no verified
+    mutant that EQUIVALENT.md does not list."""
+    recs, equiv = gen_mutants
+    _mutants_of(recs, equiv, fn)
+
+
+ROUND_TRIPS = [f"filter type {ft} by its generator, then unfilter, is the identity" for ft in range(4)]
+
+
+def _props(d: Path) -> dict[str, str]:
+    p = subprocess.run([*holes.llmll_cmd(), "--json", "test", "pngprops.llmll"], cwd=d,
+                       capture_output=True, text=True, timeout=3 * TIMEOUT_S)
+    try:
+        res = json.loads(p.stdout)
+    except ValueError:
+        raise AssertionError(p.stdout[-2000:] + p.stderr[-2000:])
+    st = {r["description"]: r["status"] for r in res["results"]}
+    assert len(st) == len(res["results"]), res
+    return st
+
+
+@needs_solver
+def test_g7_pngprops_pass(gen_verified):
+    """G7. `llmll --json test pngprops.llmll`: the four generator round trips
+    and 'a type byte above 4 gives no bytes', each PBTPassed."""
+    st = _props(gen_verified)
+    assert set(st) == set(ROUND_TRIPS) | {"a type byte above 4 gives no bytes"}, st
+    assert all(v == "PBTPassed" for v in st.values()), st
+
+
+@needs_solver
+def test_g8_a_wrong_property_fails(gen_verified, tmp_path):
+    """G8. pngprops with each round trip compared with (bytes-make (* s h) 0)
+    in place of buf: those four checks PBTFailed, the fifth passes."""
+    d = tmp_path / "p"
+    shutil.copytree(gen_verified, d)
+    text = (d / "pngprops.llmll").read_text()
+    old = "(bytes-to-list buf))"
+    assert text.count(old) == 4, text
+    (d / "pngprops.llmll").write_text(text.replace(old, "(bytes-to-list (bytes-make (* s h) 0)))"))
+    st = _props(d)
+    assert all(st[n] == "PBTFailed" for n in ROUND_TRIPS), st
+    assert st["a type byte above 4 gives no bytes"] == "PBTPassed", st
+
+
+@needs_solver
+def test_g9_check_verifies_the_callee_imports(tmp_path):
+    """G9. `holes.py check` verifies, leaf first, every module a root import
+    imports before `llmll check`: at-avg.avg-at calls at-avgk.avg-k, and
+    `llmll check` refuses that strict-core call unless at-avgk has a
+    `.verified.json`. So check of at-avg and pngfilt (which imports at-avg)
+    passes on a copy with the root generator modules; with an at-avgk body
+    that fails its post it exits 1 naming the import's verify."""
+    d = _gen_hole_copy(tmp_path / "lib")
+    ok = _tool("holes.py", "--dir", str(d), "check", "at-avg", "pngfilt")
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "holes: pngfilt: 1 holes, one per function" in ok.stdout, ok.stdout
+    _change_a_body(d / "at-avgk.llmll")
+    bad = _tool("holes.py", "--dir", str(d), "check", "pngfilt")
+    assert bad.returncode == 1, bad.stdout + bad.stderr
+    assert "pngfilt: verify of the import at-avgk failed" in bad.stderr + bad.stdout, bad.stdout + bad.stderr

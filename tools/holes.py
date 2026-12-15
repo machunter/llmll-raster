@@ -107,7 +107,11 @@ and takes its node set from the skeleton functions plus every split of
 
 `check MODULE ...` is the shape check of each skeleton. The imports come
 from `DIR/<imp>.llmll` when it exists, else from `DIR/holed/<imp>.llmll`.
-In a temporary copy (never in DIR) it checks that `llmll check` exits 0,
+In a temporary copy (never in DIR) it first verifies (`llmll verify
+--trust-report`), leaf first, every module a root import imports, since
+`llmll check` refuses a filled body's call into an unverified module (an
+error naming the import when that verify fails); then it checks that `llmll
+check` exits 0,
 that the emitted JSON-AST has exactly one hole per `def`/`def-shell`, named
 `?<fn>-body`, as the whole body, and that `llmll --json holes` reports an
 `inferred-type` equal to the declared return type. It prints `holes: MODULE
@@ -254,6 +258,23 @@ def _copy_imports(dir: Path, src: Path, into: Path, seen: set[str]) -> None:
         _copy_imports(dir, p, into, seen)
 
 
+def _callee_imports(dir: Path, mod: str) -> list[str]:
+    """The imports of `holed/mod.llmll` that `check` verifies before `llmll
+    check`, leaf first: every module imported by a root (filled) import. A
+    filled body that calls a `def` of another module is strict-core, and
+    `llmll check` refuses the call unless the callee's module has a
+    `.verified.json` (at-avg.avg-at calls at-avgk.avg-k). The skeleton's own
+    bodies are holes and call nothing, and a holed import calls nothing, so
+    the imports only they import need no sidecar."""
+    order = _import_order(dir, mod)
+    need: set[str] = set()
+    for imp in order:
+        src = _source(dir, imp)
+        if src.parent == dir:  # a root module, not holed/
+            need.update(sexp.module(src)["imports"])
+    return [imp for imp in order if imp in need]
+
+
 def _type(t) -> str:
     if not isinstance(t, dict):
         return "?"
@@ -293,7 +314,7 @@ def _blame(work: Path, mod: str, text: str) -> list[str]:
         one = sexp.Lst(["module", m[1], *keep, sexp.Lst(["export", f[1]]), f])
         d = work / f"blame-{len(bad)}-{f[1]}"
         d.mkdir()
-        for imp in work.glob("*.llmll"):
+        for imp in [*work.glob("*.llmll"), *work.glob("*.llmll.verified.json")]:
             if imp.name != f"{mod}.llmll":
                 shutil.copy(imp, d / imp.name)
         (d / f"{mod}.llmll").write_text(sexp.show(one) + "\n")
@@ -314,6 +335,11 @@ def check_module(dir: Path, mod: str) -> tuple[list[str], list[str]]:
         work.mkdir()
         shutil.copy(skel, work / f"{mod}.llmll")
         _copy_imports(dir, skel, work, {mod})
+        for imp in _callee_imports(dir, mod):
+            p = _llmll(work, "verify", "--trust-report", f"{imp}.llmll")
+            if p.returncode != 0 or not _sidecar(work, imp).exists():
+                out = (p.stdout + p.stderr).strip()[-2000:]
+                return lines, [f"{mod}: verify of the import {imp} failed (exit {p.returncode}):\n{out}"]
         p = _llmll(work, "check", f"{mod}.llmll")
         if p.returncode != 0:
             out = (p.stdout + p.stderr).strip()
