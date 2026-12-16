@@ -2,5 +2,12 @@
 # resize-at alone peaks at 1.90-2.06 GB against the 2048 MB default, so it passes or
 # fails by chance. It is one function and cannot be split further. Every module not
 # listed here uses the defaults. Format: <module> <llmll global options>.
-# Read by build.sh, tools/classify.py and tests/test_image_lib_1.py.
+# Read by build.sh, tools/classify.py, tools/holes.py, tools/mutants.py and the tests.
 at-resize --solver-mem-mb 4096
+# PNG-FILTER-2 (2026-12-16): the Paeth generator paeth-at stops at the default
+# limits (about 2.2 GB after 87 to 93 s) with any body, the constant 4 included:
+# the cost is its post's. The PNG-FILTER-1 r2 body (agent k01r2, attempt 4)
+# verifies exact on a quiet machine with raised limits in 185 s at 3.03 GB peak
+# (llmll 0.48.0, z3 4.15.4). The limits below leave twice that memory and about
+# five times that time. tools/holes.py passes them to patch and refine as well.
+at-paeth --solver-mem-mb 6144 --time-limit 900
