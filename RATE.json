@@ -9,18 +9,21 @@
     "164/170 (3 resource-limit) and 161/167 (6) on the same tree; this run had 10.",
     "IMAGE-LIB-2 step 7: re-measured with the 8 covered Y4M functions (6 y4m-hdr kernels, y4m's",
     "hdr-byte and size-code; all 64 of their mutants refuted). Measured 2026-12-07, llmll 0.45.0,",
-    "z3 4.15.4, load about 2 to 4, 573 s, 3 jobs, 240 mutants, 0 resource-limit."
+    "z3 4.15.4, load about 2 to 4, 573 s, 3 jobs, 240 mutants, 0 resource-limit.",
+    "PNG-FILTER-1: re-measured with the 9 covered PNG functions (pngf, at-pngf, at-avgk, at-avg).",
+    "Measured 2026-12-15, llmll 0.48.0, z3 4.15.4, load about 3 to 4, 1222 s, 3 jobs, 312 mutants,",
+    "0 resource-limit; the fallback is at-crop.crop-at-3, as before. Two new verified mutants are equivalent (EQUIVALENT.md)."
   ],
   "mode": "first 8 per covered function",
-  "refuted": 230,
-  "non_equivalent": 231,
-  "equivalent": 8,
-  "rate": 0.9957,
+  "refuted": 301,
+  "non_equivalent": 302,
+  "equivalent": 10,
+  "rate": 0.9967,
   "covered": {
-    "refuted": 230,
+    "refuted": 301,
     "fallback": 1,
     "resource-limit": 0,
-    "verified": 8,
-    "dropped": 1
+    "verified": 10,
+    "dropped": 0
   }
 }
