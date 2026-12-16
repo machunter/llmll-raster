@@ -2,79 +2,29 @@
 
 ## Next
 
-### PNG-FILTER-1: PNG row filters (a step towards PNG)
+### PNG-FILTER-2: Paeth and whole-image filtering
 
-Why: the Rust `png` crate, Chromium's PNG decoder since M139, is the natural
-comparison for this library, but PNM and Y4M have none of the parts where PNG
-decoders go wrong: inflate and the row filters. The filters come first. They
-are small integer kernels like `px`, so they can be covered, and they give a
-first number for the comparison. Inflate is a separate, later item.
+`at-paeth.paeth-at` (filter type 4) and `pngfilt.filter` have contracts in
+`CONTRACTS.md` and holed skeletons, but no fill. Under the default solver
+limits (2048 MB, 120 s), every try of `paeth-at` stopped at liquid-fixpoint's
+memory limit (about 2.2 GB after 87 to 93 s), and so does the constant body
+`4`: the cost is the post's, not a body's. With raised limits (16384 MB,
+1500 s) the planning body verified exact in 791 s at 6.27 GB, and three
+splits of the body each stopped at the default. A `filter` that tabulates
+over `paeth-at` gave no verdict in 900 s. The evidence is in
+`fills/hole-log.jsonl` and `fills/HOLES.md`; the llmll row is
+`IMAGE-SOLVER-MEM-1`. Ways forward: a Paeth contract the solver can handle
+within the defaults (a contract change, so a design decision first), a
+`solver-limits.txt` line, or a compiler change. Then fill `pngfilt.filter`
+and add the `filter` round trip for all five types.
 
-The filters (PNG spec, section 9). `a` is the byte `bpp` to the left, `b` the
-byte above, `c` the byte above and to the left. Each is 0 off the image's
-edge. `bpp` is the bytes per complete pixel, at least 1.
+### Reconstruction in linear time
 
-| Type | Name | Predictor |
-|---|---|---|
-| 0 | None | 0 |
-| 1 | Sub | `a` |
-| 2 | Up | `b` |
-| 3 | Average | `(a + b) / 2`, rounded down |
-| 4 | Paeth | the one of `a`, `b`, `c` nearest `a + b - c`, ties in that order |
-
-Filtering computes `x - pred` mod 256 from raw bytes. Reconstruction (unfilter)
-computes `x + pred` mod 256, where `a` and `c` are already reconstructed.
-
-Modules (contracts in `CONTRACTS.md`, skeletons in `holed/`; step 1 done):
-
-- **`pngf` (L0), kernels, target covered.** `paeth-v`, `avg-v`, `filt-v`
-  and `recon-v` (mod 256, always of a nonnegative dividend). Paeth's
-  distances simplify: `|p - a| = |b - c|`, `|p - b| = |a - c|`,
-  `|p - c| = |a + b - 2c|`. No `pred-v`: no def may call a def of its own
-  module, so the dispatch on the filter type lives in the callers.
-- **`at-pngf` (L1), filter generators, target covered.** `none-at`,
-  `sub-at`, `up-at`, `avg-at`: byte `i` of the filtered stream (one type
-  byte, then the row) from the raw raster, one filter type on every row.
-  Every input is a raw byte, so filtering is a `bytes-tabulate` over a
-  per-index generator, the same shape as the `at` modules. The edges fold
-  into the posts: on the first row the predictor of Paeth is `a`, in the
-  first `c` columns it is `b`.
-- **`at-paeth` (L1), `paeth-at`, target covered.** Its own module: its post
-  is the largest of the item, and the `at` modules showed that one module per
-  heavy generator keeps each within the default solver limits.
-- **`pngfilt` (L2).** `filter` (a `bytes-tabulate` over the generator of
-  `ft`, shape-verified, like `ops`) and `unfilter` (`def-shell`,
-  shape-verified, F1). Unlike filtering, reconstruction is sequential: Sub,
-  Average and Paeth read the reconstructed byte to the left. Expect
-  `unfilter` to be the hard hole, and possibly a `refine` into a per-row
-  function. A type byte above 4 gives no bytes.
-
-`tools/pngref.py` is the Python reference of the filters. `pngref.py
-contracts` evaluates every exact post on it: each must hold on the reference
-byte and fail on wrong ones (tests P3, P4).
-
-The question this item answers: under the default solver limits, does the
-per-index generator verify with an exact post, and does reconstruction verify
-at all? That says whether the parts of PNG past the header are in reach.
-
-Plan, as for IMAGE-LIB-2: contracts in `CONTRACTS.md` first, then a holed
-skeleton, then agent fills with `tools/holes.py`, logged in `fills/`.
-
-Checks, with no new dependency:
-
-- Oracle: PngSuite images (each filter type, `bpp` 1 to 8, widths 1 to 3).
-  Python's `zlib` inflates the IDAT data, `png-unfilter` reconstructs it, and
-  the result must match ffmpeg's decode (`-f rawvideo`) byte for byte. A
-  round trip, `filt-at` then `png-unfilter`, must be the identity
-  (`check`/`for-all` in a props module).
-- Mutants of the covered kernels join the `RATE.json` sample. Paeth's tie
-  order is where equivalent mutants are most likely, and where the post is
-  most likely to be too weak.
-- Report covered share, refutation rate and decode speed beside the `png`
-  crate's (a short Rust bench, outside CI).
-
-Out of scope: inflate, CRC-32, Adam7 interlacing, palettes, 16-bit samples,
-APNG.
+`pngunf.unfilter` writes each byte with a functional `bytes-set`, a copy of
+the buffer per byte, so its run time grows with the square of the raster's
+size. Measured on the first fill: 280 bytes in 2 s, 2328 bytes in 146 s, and
+a 64x48 rgb24 image (9264 bytes) over 1800 s (`tools/pngff.py cost`). Real
+images need reconstruction in one pass per row, and inflate before that.
 
 ### Y4M encode in linear time
 
@@ -93,6 +43,32 @@ build's top-level names in one scope (see the table below, MOD-3). When that
 lands, merge them into one `image` program.
 
 ## Done
+
+### PNG-FILTER-1: PNG row filters
+
+The PNG row filters (PNG specification, section 9, 8-bit, `bpp = c`), built
+through LLMLL's typed holes, one agent per hole (README, "The hole
+workflow"). The question was whether, under the default solver limits, a
+per-index filter generator verifies with an exact post, and whether
+reconstruction verifies at all:
+
+- **Filter types 0 to 3: yes.** `pngf`'s four kernels and the generators
+  `none-at`, `sub-at`, `up-at` and `avg-at` (with the kernel `avg-k`) are
+  covered and match the Python reference `tools/pngref.py` byte for byte.
+  The generator modules verify in 15 s or less.
+- **Reconstruction: yes.** `pngunf.unfilter` verifies (shape-verified, F1) in
+  about 21 s, and its split functions fix every byte of types 0 to 2. It
+  equals `pngref` and ffmpeg's decode of 18 PNG files (`tools/pngff.py`), and
+  `pngprops` round-trips types 0 to 3 through it.
+- **Paeth: no**, see PNG-FILTER-2.
+
+Changed from the first design: the PNG modules take the row length `s` in
+place of `w` (with `w`, `sub-at` alone needed more than 2048 MB), Average is
+split into `at-avgk` and `at-avg`, and `unfilter` is in its own module,
+`pngunf`. The oracle is ffmpeg's PNG files, not PngSuite. 39 of 116 functions
+are covered (30 before); `RATE.json` is 301 of 302 non-equivalent mutants
+refuted (10 equivalent); CI builds llmll v0.48.0, and the pinned test count is
+476. The `png` crate comparison waits for Paeth and inflate.
 
 ### IMAGE-LIB-2: Y4M modules
 
@@ -121,5 +97,5 @@ Each one unblocks something here.
 |---|---|---|
 | `BLUR-PRODUCT-LIMIT-1` | `blur-at` falls back: the product check refuses its nine-read contract. | Make `blur-at` covered, then write `ops.blur`. |
 | `TABULATE-RESULT-LEN-1` | A one-byte-short `bytes-tabulate` under a length post falls back instead of being refuted (fail-safe). | Tighten test cell L16 to expect `refuted`. |
-| `IMAGE-SOLVER-MEM-1` | `at-resize` needs `--solver-mem-mb 4096` (`solver-limits.txt`); refuting the L9 `crop-at` mutant needs the same. | Drop the raised limits from `solver-limits.txt` and L9. |
+| `IMAGE-SOLVER-MEM-1` | `at-resize` needs `--solver-mem-mb 4096` (`solver-limits.txt`); refuting the L9 `crop-at` mutant needs the same. `at-paeth.paeth-at` does not verify within the default limits (PNG-FILTER-2). | Drop the raised limits from `solver-limits.txt` and L9; fill `paeth-at`. |
 | `MOD-3` | A build's top-level names share one scope, so `main` cannot import both codecs (six shared names). | Merge `video` into `image`. |
