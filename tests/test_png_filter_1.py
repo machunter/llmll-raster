@@ -55,6 +55,10 @@ FUNCTIONS = {"pngf": ["paeth-v", "avg-v", "filt-v", "recon-v"], "at-pngf": ["non
              "at-avgk": ["avg-k"], "at-avg": ["avg-at"], "pngunf": ["unfilter"], "at-paeth": ["paeth-at"],
              "pngfilt": ["filter"]}
 TIMEOUT_S = 300
+# `build.sh --stage png`: the L7 modules, at-paeth's verify (about 190 s, with
+# its solver-limits.txt time limit of 900 s) since PNG-FILTER-2, pngff and
+# pngprops.
+PNG_STAGE_TIMEOUT_S = 3 * TIMEOUT_S + 900
 
 sys.path.insert(0, str(TOOLS))
 import pngff  # noqa: E402
@@ -478,7 +482,7 @@ def test_n7_build_sh_stage_png(tmp_path):
     rooted = [m for m in MODULES if (REPO_ROOT / f"{m}.llmll").exists()]
     assert rooted and set(rooted) <= set(l7.group(1).split()), (rooted, l7.group(1))
     ok = subprocess.run(["sh", str(lib / "build.sh"), "--stage", "png"],
-                        capture_output=True, text=True, timeout=3 * TIMEOUT_S)
+                        capture_output=True, text=True, timeout=PNG_STAGE_TIMEOUT_S)
     assert ok.returncode == 0, ok.stdout + ok.stderr
     assert "verify: px" not in ok.stdout
     for m in rooted:
@@ -730,7 +734,7 @@ def test_u9_build_sh_checks_pngunf(tmp_path):
     pngff on pngunf (`pngff: 18 of 18 the same`)."""
     lib = _repo_copy(tmp_path / "image")
     ok = subprocess.run(["sh", str(lib / "build.sh"), "--stage", "png"],
-                        capture_output=True, text=True, timeout=3 * TIMEOUT_S)
+                        capture_output=True, text=True, timeout=PNG_STAGE_TIMEOUT_S)
     assert ok.returncode == 0, ok.stdout + ok.stderr
     assert "verify: pngunf" in ok.stdout, ok.stdout
     assert "pngunf.unfilter shape-verified" in ok.stdout.splitlines(), ok.stdout
@@ -757,8 +761,8 @@ def test_u9_build_sh_checks_pngunf(tmp_path):
 #   byte in G4's table fails that check only.
 # * G6 (x5): each function has a refuted mutant, and no verified mutant that
 #   EQUIVALENT.md does not list.
-# * G7: pngprops.llmll passes (5 checks). G8: a copy whose round-trip checks
-#   compare with (bytes-make (* s h) 0) fails those four checks.
+# * G7: pngprops.llmll passes (6 checks since PNG-FILTER-2). G8: a copy whose
+#   round-trip checks compare with (bytes-make (* s h) 0) fails those five.
 
 GEN_MODULES = ("at-pngf", "at-avgk", "at-avg")
 GENS = {0: "at-pngf.none-at", 1: "at-pngf.sub-at", 2: "at-pngf.up-at", 3: "at-avg.avg-at"}
@@ -822,14 +826,17 @@ def test_g3_generator_hole_logs_and_briefs(tmp_path):
 
 @pytest.fixture(scope="module")
 def gen_verified(tmp_path_factory):
-    """pngf, pngunf and the three generator modules verified once, leaf
-    first, in a scratch directory, with pngprops.llmll beside them."""
+    """pngf, pngunf, the three generator modules and (PNG-FILTER-2) at-paeth,
+    which pngprops imports, verified once, leaf first, in a scratch
+    directory, each with its solver-limits.txt options, with pngprops.llmll
+    beside them."""
     d = tmp_path_factory.mktemp("gen") / "v"
     d.mkdir()
-    for m in ("pngf", "pngunf", *GEN_MODULES):
+    for m in ("pngf", "pngunf", *GEN_MODULES, "at-paeth"):
         shutil.copy(REPO_ROOT / f"{m}.llmll", d / f"{m}.llmll")
-        v = subprocess.run([*holes.llmll_cmd(), "verify", "--trust-report", f"{m}.llmll"], cwd=d,
-                           capture_output=True, text=True, timeout=TIMEOUT_S)
+        lim = holes.solver_limits(REPO_ROOT, m)
+        v = subprocess.run([*holes.llmll_cmd(), *lim, "verify", "--trust-report", f"{m}.llmll"], cwd=d,
+                           capture_output=True, text=True, timeout=TIMEOUT_S + (900 if lim else 0))
         assert v.returncode == 0, v.stdout + v.stderr
     shutil.copy(REPO_ROOT / "pngprops.llmll", d / "pngprops.llmll")
     return d
@@ -953,7 +960,7 @@ def test_g6_each_generator_has_a_refuted_mutant(fn, gen_mutants):
     _mutants_of(recs, equiv, fn)
 
 
-ROUND_TRIPS = [f"filter type {ft} by its generator, then unfilter, is the identity" for ft in range(4)]
+ROUND_TRIPS = [f"filter type {ft} by its generator, then unfilter, is the identity" for ft in range(5)]
 
 
 def _props(d: Path) -> dict[str, str]:
@@ -970,8 +977,8 @@ def _props(d: Path) -> dict[str, str]:
 
 @needs_solver
 def test_g7_pngprops_pass(gen_verified):
-    """G7. `llmll --json test pngprops.llmll`: the four generator round trips
-    and 'a type byte above 4 gives no bytes', each PBTPassed."""
+    """G7. `llmll --json test pngprops.llmll`: the five generator round trips
+    (type 4 since PNG-FILTER-2) and 'a type byte above 4 gives no bytes', each PBTPassed."""
     st = _props(gen_verified)
     assert set(st) == set(ROUND_TRIPS) | {"a type byte above 4 gives no bytes"}, st
     assert all(v == "PBTPassed" for v in st.values()), st
@@ -980,12 +987,12 @@ def test_g7_pngprops_pass(gen_verified):
 @needs_solver
 def test_g8_a_wrong_property_fails(gen_verified, tmp_path):
     """G8. pngprops with each round trip compared with (bytes-make (* s h) 0)
-    in place of buf: those four checks PBTFailed, the fifth passes."""
+    in place of buf: those five checks PBTFailed, the sixth passes."""
     d = tmp_path / "p"
     shutil.copytree(gen_verified, d)
     text = (d / "pngprops.llmll").read_text()
     old = "(bytes-to-list buf))"
-    assert text.count(old) == 4, text
+    assert text.count(old) == 5, text
     (d / "pngprops.llmll").write_text(text.replace(old, "(bytes-to-list (bytes-make (* s h) 0)))"))
     st = _props(d)
     assert all(st[n] == "PBTFailed" for n in ROUND_TRIPS), st
