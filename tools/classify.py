@@ -136,8 +136,8 @@ def class_of(entry: dict, report: dict) -> str:
 
 
 def solver_limits(src: Path) -> dict[str, list[str]]:
-    """Per-module llmll global options from solver-limits.txt (at-resize only,
-    user decision 2026-11-30). A module not listed uses the default limits."""
+    """Per-module llmll global options from solver-limits.txt (at-resize,
+    user decision 2026-11-30; at-paeth, 2026-12-16). A module not listed uses the default limits."""
     f = src / "solver-limits.txt"
     out: dict[str, list[str]] = {}
     if f.exists():

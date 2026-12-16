@@ -127,7 +127,9 @@ function `splits(dir, module)` lists the split functions for
 tools/contracts.py, tools/ratchet.py, build.sh and the tests.
 
 Exit 2 on a usage or read error. The llmll binary comes from LLMLL_BIN, else
-LLMLL, else `llmll` on PATH (exit 2 when there is none).
+LLMLL, else `llmll` on PATH (exit 2 when there is none). Every verify, patch
+and refine of a module listed in DIR/solver-limits.txt runs with that
+module's options (PNG-FILTER-2: at-paeth), as build.sh's verify does.
 """
 
 from __future__ import annotations
@@ -166,9 +168,27 @@ def llmll_cmd() -> list[str]:
     sys.exit(2)
 
 
-def _llmll(cwd: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run([*llmll_cmd(), *args], cwd=cwd, capture_output=True,
-                          text=True, timeout=TIMEOUT_S)
+def solver_limits(dir: Path, mod: str) -> list[str]:
+    """MOD's llmll global options from DIR/solver-limits.txt (the format
+    build.sh and tools/classify.py read: <module> <options>), else []."""
+    f = dir / "solver-limits.txt"
+    if f.exists():
+        for line in f.read_text().splitlines():
+            parts = line.split("#", 1)[0].split()
+            if parts and parts[0] == mod:
+                return parts[1:]
+    return []
+
+
+def _llmll(cwd: Path, *args: str, lim: list[str] | None = None) -> subprocess.CompletedProcess:
+    """llmll ARGS in CWD, with the global options LIM (a module's solver
+    limits) first. A --time-limit in LIM extends the timeout by that much."""
+    lim = list(lim or [])
+    timeout = TIMEOUT_S
+    if "--time-limit" in lim:
+        timeout += int(lim[lim.index("--time-limit") + 1])
+    return subprocess.run([*llmll_cmd(), *lim, *args], cwd=cwd, capture_output=True,
+                          text=True, timeout=timeout)
 
 
 # --- fills/MODULE.sexp --------------------------------------------------------
@@ -336,7 +356,7 @@ def check_module(dir: Path, mod: str) -> tuple[list[str], list[str]]:
         shutil.copy(skel, work / f"{mod}.llmll")
         _copy_imports(dir, skel, work, {mod})
         for imp in _callee_imports(dir, mod):
-            p = _llmll(work, "verify", "--trust-report", f"{imp}.llmll")
+            p = _llmll(work, "verify", "--trust-report", f"{imp}.llmll", lim=solver_limits(dir, imp))
             if p.returncode != 0 or not _sidecar(work, imp).exists():
                 out = (p.stdout + p.stderr).strip()[-2000:]
                 return lines, [f"{mod}: verify of the import {imp} failed (exit {p.returncode}):\n{out}"]
@@ -738,7 +758,7 @@ def put_imports(dir: Path, module: str, out: Path, base: Path | None = None) -> 
             shutil.copy(side, out / side.name)
             continue
         shutil.copy(_source(dir, imp), out / f"{imp}.llmll")
-        p = _llmll(out, "verify", "--trust-report", f"{imp}.llmll")
+        p = _llmll(out, "verify", "--trust-report", f"{imp}.llmll", lim=solver_limits(dir, imp))
         if p.returncode != 0 or not _sidecar(out, imp).exists():
             raise ToolError(f"verify {imp} failed (exit {p.returncode}):\n{(p.stdout + p.stderr)[-2000:]}")
 
@@ -891,7 +911,8 @@ def cmd_try(dir: Path, module: str, fn: str, bodyfile: Path, sb: Path, agent: st
     n = attempt
     (sb / f"req-{fn}-{n}.json").write_text(json.dumps(req))
     t0 = time.time()
-    p = _llmll(sb, "--json", "patch", f"{module}.ast.json", f"req-{fn}-{n}.json", "--require-proof")
+    p = _llmll(sb, "--json", "patch", f"{module}.ast.json", f"req-{fn}-{n}.json", "--require-proof",
+               lim=solver_limits(dir, module))
     res = _json_out(p, "patch")
     result = res.get("result")
     code = _exit_of(result)
@@ -1006,7 +1027,8 @@ def cmd_refine(dir: Path, module: str, fn: str, reqfile: Path, sb: Path, agent: 
             if p.exists()}
     (sb / f"refine-req-{fn}-{attempt}.json").write_text(json.dumps(req))
     t0 = time.time()
-    p = _llmll(sb, "--json", "refine", f"{module}.ast.json", f"refine-req-{fn}-{attempt}.json")
+    p = _llmll(sb, "--json", "refine", f"{module}.ast.json", f"refine-req-{fn}-{attempt}.json",
+               lim=solver_limits(dir, module))
     res = _json_out(p, "refine")
     result = res.get("result")
     faithful = any(isinstance(v, dict) and v.get("fn") == fn and v.get("body_faithful") is True
@@ -1257,7 +1279,7 @@ def cmd_apply(dir: Path, module: str, work: Path, log: Path | None, install: boo
         args = ["--json", verb, f"{module}.ast.json", f"requests/{n}.json"]
         if not e["refine"]:
             args.append("--require-proof")
-        res = _json_out(_llmll(work, *args), verb)
+        res = _json_out(_llmll(work, *args, lim=solver_limits(dir, module)), verb)
         result = res.get("result")
         if e["refine"] and result == "PatchSuccess" and not any(
                 isinstance(v, dict) and v.get("fn") == fn and v.get("body_faithful") is True

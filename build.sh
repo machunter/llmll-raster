@@ -39,7 +39,7 @@
 #   ./build.sh --refill [--stage S]
 #                          first replays the hole workflow (tools/holes.py
 #                          refill y4m-hdr y4m pngf pngunf at-pngf at-avgk
-#                          at-avg: holed/ plus fills/, patched in sequence,
+#                          at-avg at-paeth: holed/ plus fills/, patched in sequence,
 #                          must give the root y4m-hdr.llmll, y4m.llmll and
 #                          the PNG modules byte for byte), then the stage
 #   ./build.sh --mutants [ARGS]
@@ -55,14 +55,15 @@
 # a time, leaf first. All verify output goes to work/ (scratch, ignored).
 #   level 0: px geom pngf
 #   level 1: at-px at-flip at-crop at-resize at-blur pnmhdr y4m-hdr pngunf
-#            at-pngf at-avgk at-avg (at-avg after at-avgk, its import)
+#            at-pngf at-avgk at-avg at-paeth (at-avg after at-avgk, its import)
 #   level 2: ops pnm y4m
 #   shell:   main, then video (the Y4M commands; a program apart from main
 #            because a build's top-level names share one scope, LLMLL.md 8.5,
 #            and the PNM and Y4M codecs share names)
 # The at generators are five modules so each verifies within the default
 # solver limits; no solver limit is raised here (plan amendment 2026-11-30),
-# except the modules listed in solver-limits.txt (at-resize only).
+# except the modules listed in solver-limits.txt (at-resize; at-paeth since
+# PNG-FILTER-2, user decision 2026-12-16).
 # blur-at is exempt from the covered target (F1 list): its body falls back,
 # so it is classified apart, without --require-covered.
 # Every ops function states the length only, so ops is required
@@ -105,6 +106,10 @@
 # every one is required covered, through the covered list below. With at-avg
 # and pngunf built, the round trip of each generator through unfilter runs
 # (pngprops.llmll, llmll test; not a library module).
+# PNG-FILTER-2: at-paeth (paeth-at, the generator of filter type 4; level
+# L1) is generated the same way and required covered. It verifies only with
+# its solver-limits.txt line (user decision 2026-12-16), and pngprops checks
+# its round trip too.
 set -e
 cd "$(dirname "$0")"
 # The llmll binary: LLMLL_BIN, else LLMLL, else `llmll` on PATH. It must be
@@ -130,7 +135,7 @@ L1="at-px at-flip at-crop at-resize at-blur"
 L2="ops"
 L5="pnmhdr pnm"
 L6="y4m-hdr y4m"
-L7="pngf pngunf at-pngf at-avgk at-avg"
+L7="pngf pngunf at-pngf at-avgk at-avg at-paeth"
 STAGE=all
 if [ "$1" = "--stage" ]; then
   STAGE=$2
@@ -295,7 +300,7 @@ case " $MODULES " in
       *" pngunf "*)
         echo "test: pngprops"
         # The JSON check below decides: every round-trip property must
-        # pass, none skipped, at least the five of pngprops.llmll.
+        # pass, none skipped, at least the six of pngprops.llmll.
         ( cd work/build && "$LLMLL" --json test pngprops.llmll ) > work/pngprops.json || true
         python3 -I -c 'import json, sys
 d = json.load(open(sys.argv[1]))
@@ -303,7 +308,7 @@ rs = d["results"]
 for r in rs:
     print("props:", r["status"], r["description"])
 bad = [r for r in rs if r["status"] != "PBTPassed"]
-sys.exit(1 if bad or len(rs) < 5 or d["failed"] else 0)' work/pngprops.json
+sys.exit(1 if bad or len(rs) < 6 or d["failed"] else 0)' work/pngprops.json
         ;;
     esac
     ;;

@@ -12,18 +12,22 @@
     "z3 4.15.4, load about 2 to 4, 573 s, 3 jobs, 240 mutants, 0 resource-limit.",
     "PNG-FILTER-1: re-measured with the 9 covered PNG functions (pngf, at-pngf, at-avgk, at-avg).",
     "Measured 2026-12-15, llmll 0.48.0, z3 4.15.4, load about 3 to 4, 1222 s, 3 jobs, 312 mutants,",
-    "0 resource-limit; the fallback is at-crop.crop-at-3, as before. Two new verified mutants are equivalent (EQUIVALENT.md)."
+    "0 resource-limit; the fallback is at-crop.crop-at-3, as before. Two new verified mutants are equivalent (EQUIVALENT.md).",
+    "PNG-FILTER-2: re-measured with at-paeth.paeth-at (7 of its first 8 mutants refuted, one equivalent,",
+    "EQUIVALENT.md). Measured 2026-12-16, llmll 0.48.0, z3 4.15.4, load about 7 to 12 (another loop running),",
+    "3234 s, 3 jobs, 320 mutants, 0 resource-limit: 307/309, with at-flip.vflip-at-3 a fallback under load",
+    "(as in PNG-FILTER-1 step 4); run alone it is refuted (25.5 s), so the baseline is 308/309, the fallback at-crop.crop-at-3."
   ],
   "mode": "first 8 per covered function",
-  "refuted": 301,
-  "non_equivalent": 302,
-  "equivalent": 10,
-  "rate": 0.9967,
+  "refuted": 308,
+  "non_equivalent": 309,
+  "equivalent": 11,
+  "rate": 0.9968,
   "covered": {
-    "refuted": 301,
+    "refuted": 308,
     "fallback": 1,
     "resource-limit": 0,
-    "verified": 10,
+    "verified": 11,
     "dropped": 0
   }
 }

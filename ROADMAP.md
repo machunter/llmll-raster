@@ -2,21 +2,17 @@
 
 ## Next
 
-### PNG-FILTER-2: Paeth and whole-image filtering
+### PNG-FILTER-2: whole-image filtering
 
-`at-paeth.paeth-at` (filter type 4) and `pngfilt.filter` have contracts in
-`CONTRACTS.md` and holed skeletons, but no fill. Under the default solver
-limits (2048 MB, 120 s), every try of `paeth-at` stopped at liquid-fixpoint's
-memory limit (about 2.2 GB after 87 to 93 s), and so does the constant body
-`4`: the cost is the post's, not a body's. With raised limits (16384 MB,
-1500 s) the planning body verified exact in 791 s at 6.27 GB, and three
-splits of the body each stopped at the default. A `filter` that tabulates
-over `paeth-at` gave no verdict in 900 s. The evidence is in
-`fills/hole-log.jsonl` and `fills/HOLES.md`; the llmll row is
-`IMAGE-SOLVER-MEM-1`. Ways forward: a Paeth contract the solver can handle
-within the defaults (a contract change, so a design decision first), a
-`solver-limits.txt` line, or a compiler change. Then fill `pngfilt.filter`
-and add the `filter` round trip for all five types.
+`pngfilt.filter` has a contract in `CONTRACTS.md` and a holed skeleton, but
+no fill. While PNG-FILTER-1 was planned, a `filter` that tabulates over
+`paeth-at` gave no verdict in 900 s (417 to 545 MB): a time cost, not a
+memory one. Next: fill `filter` through the hole workflow, with a
+`solver-limits.txt` line only if it needs one (a user decision, cell L11),
+and add the `filter` round trip for all five types. The llmll rows are
+`IMAGE-SOLVER-MEM-1` and its tabulate row.
+
+The Paeth half is done (see Done, PNG-FILTER-2: Paeth).
 
 ### Reconstruction in linear time
 
@@ -44,6 +40,31 @@ lands, merge them into one `image` program.
 
 ## Done
 
+### PNG-FILTER-2: Paeth
+
+The Paeth filter generator `at-paeth.paeth-at` (filter type 4) is covered.
+It stops at the default solver limits with any body, the constant `4`
+included, because the cost is its post's; on a quiet machine the PNG-FILTER-1
+r2 body verifies exact in 185 s at a 3.03 GB peak. So:
+
+- `solver-limits.txt` gives `at-paeth` 6144 MB and 900 s (user decision
+  2026-12-16, cell L11), about twice the memory and five times the time
+  measured, and `tools/holes.py` now passes a module's limits to every
+  verify, patch and refine of that module.
+- The fill is the r2 body of agent k01r2, tried again in sandbox
+  `paeth-at-r3` (PatchSuccess, 186 s, 3.05 GB with another loop running);
+  `build.sh --refill` replays it byte for byte, and without the limits line
+  the replay stops at the solver's limit (cell Q2L).
+- It equals `tools/pngref.py` at every index of the 33 test rasters, and
+  `pngprops` round-trips type 4 through `unfilter`.
+- `tools/mutants.py` mutates `at-paeth` (it had a fixed module list without
+  it). Of the first 8 mutants, 7 are refuted and one, a guard that differs
+  only where both branches give index 0, is equivalent (`EQUIVALENT.md`).
+
+40 of 117 functions are covered; `RATE.json` is 308 of 309 non-equivalent
+mutants refuted (11 equivalent); the pinned test count is 484. Each Paeth
+verify takes about 3 GB and three minutes, so CI is about an hour longer.
+
 ### PNG-FILTER-1: PNG row filters
 
 The PNG row filters (PNG specification, section 9, 8-bit, `bpp = c`), built
@@ -60,7 +81,7 @@ reconstruction verifies at all:
   about 21 s, and its split functions fix every byte of types 0 to 2. It
   equals `pngref` and ffmpeg's decode of 18 PNG files (`tools/pngff.py`), and
   `pngprops` round-trips types 0 to 3 through it.
-- **Paeth: no**, see PNG-FILTER-2.
+- **Paeth: no** at the default limits; done in PNG-FILTER-2 with raised ones.
 
 Changed from the first design: the PNG modules take the row length `s` in
 place of `w` (with `w`, `sub-at` alone needed more than 2048 MB), Average is

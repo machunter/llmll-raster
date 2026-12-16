@@ -8,7 +8,8 @@
     "IMAGE-LIB-2 step 7 (llmll 0.45.0, 2026-12-07): adds y4m-hdr, y4m (with the split functions",
     "of fills/y4m.sexp, which take their parent's F1 exemption) and video (the second shell) as measured.",
     "PNG-FILTER-1 (llmll 0.48.0, 2026-12-15): adds pngf, at-pngf, at-avgk and at-avg (9 covered) and pngunf",
-    "(unfilter and its split functions unf-lines and unf-row, F1) as measured. at-paeth and pngfilt have no root module."
+    "(unfilter and its split functions unf-lines and unf-row, F1) as measured. pngfilt has no root module.",
+    "PNG-FILTER-2 (llmll 0.48.0, 2026-12-16): adds at-paeth.paeth-at (covered; verified with its solver-limits.txt line)."
   ],
   "functions": {
     "at-avg.avg-at": "covered",
@@ -17,6 +18,7 @@
     "at-crop.crop-at": "covered",
     "at-flip.hflip-at": "covered",
     "at-flip.vflip-at": "covered",
+    "at-paeth.paeth-at": "covered",
     "at-pngf.none-at": "covered",
     "at-pngf.sub-at": "covered",
     "at-pngf.up-at": "covered",

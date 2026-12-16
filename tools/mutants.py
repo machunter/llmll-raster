@@ -99,12 +99,13 @@ HERE = Path(__file__).resolve().parent.parent
 # The core modules outside ops, leaf first (Part A module table, at split in
 # five, y4m-hdr and y4m added by IMAGE-LIB-2, pngf, the PNG filter kernels,
 # pngunf, the reconstruction (F1: only a covered split function is
-# mutated), and the generators at-pngf, at-avgk and at-avg, by PNG-FILTER-1).
+# mutated), and the generators at-pngf, at-avgk and at-avg, by PNG-FILTER-1;
+# at-paeth by PNG-FILTER-2, verified with its solver-limits.txt options).
 # main is the shell and ops is not mutated.
-MODULES = ["px", "geom", "pngf", "at-px", "at-flip", "at-crop", "at-resize", "at-blur", "at-pngf", "at-avgk", "at-avg", "pnmhdr", "y4m-hdr", "pngunf", "pnm", "y4m"]
+MODULES = ["px", "geom", "pngf", "at-px", "at-flip", "at-crop", "at-resize", "at-blur", "at-pngf", "at-avgk", "at-avg", "at-paeth", "pnmhdr", "y4m-hdr", "pngunf", "pnm", "y4m"]
 # Modules whose int results are 8-bit samples: constant result 255 too.
 SAMPLE_VALUED = ("px", "at-px", "at-flip", "at-crop", "at-resize", "at-blur", "at-pngf", "at-avgk", "at-avg",
-                 "pngf")
+                 "at-paeth", "pngf")
 # The fixed sample's modules: those that verify in seconds. Sorted, the first
 # ten of their functions are blur-at (exempt, so its mutants are fallbacks or
 # refuted, never in the rate), the three at-px generators and six geom ones.

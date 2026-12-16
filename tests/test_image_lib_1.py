@@ -363,11 +363,15 @@ def _solver_limits() -> dict[str, list[str]]:
     return out
 
 
-def test_l11_only_at_resize_raises_a_solver_limit():
+def test_l11_only_at_resize_and_at_paeth_raise_a_solver_limit():
     """L11. User decision 2026-11-30: every module verifies under the default
     solver limits except at-resize (one function, peak 1.90-2.06 GB against
-    2048 MB). A new entry here must be a new decision, not a quiet raise."""
-    assert _solver_limits() == {"at-resize": ["--solver-mem-mb", "4096"]}
+    2048 MB). User decision 2026-12-16 (PNG-FILTER-2): at-paeth too (one
+    function whose post alone stops at the default; 185 s, 3.03 GB peak at
+    raised limits). A new entry here must be a new decision, not a quiet
+    raise."""
+    assert _solver_limits() == {"at-resize": ["--solver-mem-mb", "4096"],
+                                "at-paeth": ["--solver-mem-mb", "6144", "--time-limit", "900"]}
     build = (IMAGE / "build.sh").read_text()
     assert "--solver-mem-mb" not in build and "--time-limit" not in build
 
@@ -1370,6 +1374,7 @@ def test_r1_the_ratchet_passes_on_the_tree(tmp_path):
     its 4 split functions, 17 of video). PNG-FILTER-1 adds 9 covered PNG
     functions (pngf's 4 kernels, at-pngf's 3 generators, avg-k, avg-at) and
     pngunf's 3 (unfilter and its 2 split functions, F1): 39 covered of 116.
+    PNG-FILTER-2 adds at-paeth.paeth-at, covered: 40 covered of 117.
     COVERED.json's mode is the CI sample's."""
     src = _image_copy_with_baselines(tmp_path)
     md = tmp_path / "summary.md"
@@ -1381,8 +1386,8 @@ def test_r1_the_ratchet_passes_on_the_tree(tmp_path):
     assert "PARTIAL" not in p.stdout
     base = json.loads((IMAGE / "COVERED.json").read_text())["functions"]
     covered = sorted(k for k, v in base.items() if v == "covered")
-    assert len(covered) == 22 + 6 + 2 + 9
-    assert "ratchet: 39 covered of 116 functions classified" in p.stdout and len(base) == 116
+    assert len(covered) == 22 + 6 + 2 + 9 + 1
+    assert "ratchet: 40 covered of 117 functions classified" in p.stdout and len(base) == 117
     assert not any(k.startswith(("ops.", "pnm.", "main.", "video.", "at-blur.")) for k in covered)
     assert json.loads((IMAGE / "RATE.json").read_text())["mode"] == "first 8 per covered function"
     assert "Result: passed" in md.read_text()
