@@ -87,7 +87,10 @@ path to `<abs>/<last component>`; every log record passes through it before
 it reaches `fills/`, and so does every free text of a saved brief (the
 checkout response, `--agent`, `--case` and the retry history). `brief`
 refuses (exit 2) a sandbox outside DIR, which a saved brief could not name
-relative to `$REPO`. Audit (e2) forbids, beside the plan's strings, the
+relative to `$REPO`. The brief's last rule is the module's: the y4m
+read-and-slice rule for y4m-hdr and y4m, and for the seven PNG modules of
+PNG-FILTER-1 a rule that keeps the Python reference out (audit (e2) forbids
+`pngref`). Audit (e2) forbids, beside the plan's strings, the
 other machine roots `scrub` maps: /home/, /private/, /tmp/ and /var/.
 `scrub` rewrites a machine root, and (e2) refuses one of those four, only at
 the start of a path token (not after a path character), so a sandbox inside
@@ -104,7 +107,11 @@ and takes its node set from the skeleton functions plus every split of
 
 `check MODULE ...` is the shape check of each skeleton. The imports come
 from `DIR/<imp>.llmll` when it exists, else from `DIR/holed/<imp>.llmll`.
-In a temporary copy (never in DIR) it checks that `llmll check` exits 0,
+In a temporary copy (never in DIR) it first verifies (`llmll verify
+--trust-report`), leaf first, every module a root import imports, since
+`llmll check` refuses a filled body's call into an unverified module (an
+error naming the import when that verify fails); then it checks that `llmll
+check` exits 0,
 that the emitted JSON-AST has exactly one hole per `def`/`def-shell`, named
 `?<fn>-body`, as the whole body, and that `llmll --json holes` reports an
 `inferred-type` equal to the declared return type. It prints `holes: MODULE
@@ -251,6 +258,23 @@ def _copy_imports(dir: Path, src: Path, into: Path, seen: set[str]) -> None:
         _copy_imports(dir, p, into, seen)
 
 
+def _callee_imports(dir: Path, mod: str) -> list[str]:
+    """The imports of `holed/mod.llmll` that `check` verifies before `llmll
+    check`, leaf first: every module imported by a root (filled) import. A
+    filled body that calls a `def` of another module is strict-core, and
+    `llmll check` refuses the call unless the callee's module has a
+    `.verified.json` (at-avg.avg-at calls at-avgk.avg-k). The skeleton's own
+    bodies are holes and call nothing, and a holed import calls nothing, so
+    the imports only they import need no sidecar."""
+    order = _import_order(dir, mod)
+    need: set[str] = set()
+    for imp in order:
+        src = _source(dir, imp)
+        if src.parent == dir:  # a root module, not holed/
+            need.update(sexp.module(src)["imports"])
+    return [imp for imp in order if imp in need]
+
+
 def _type(t) -> str:
     if not isinstance(t, dict):
         return "?"
@@ -290,7 +314,7 @@ def _blame(work: Path, mod: str, text: str) -> list[str]:
         one = sexp.Lst(["module", m[1], *keep, sexp.Lst(["export", f[1]]), f])
         d = work / f"blame-{len(bad)}-{f[1]}"
         d.mkdir()
-        for imp in work.glob("*.llmll"):
+        for imp in [*work.glob("*.llmll"), *work.glob("*.llmll.verified.json")]:
             if imp.name != f"{mod}.llmll":
                 shutil.copy(imp, d / imp.name)
         (d / f"{mod}.llmll").write_text(sexp.show(one) + "\n")
@@ -311,6 +335,11 @@ def check_module(dir: Path, mod: str) -> tuple[list[str], list[str]]:
         work.mkdir()
         shutil.copy(skel, work / f"{mod}.llmll")
         _copy_imports(dir, skel, work, {mod})
+        for imp in _callee_imports(dir, mod):
+            p = _llmll(work, "verify", "--trust-report", f"{imp}.llmll")
+            if p.returncode != 0 or not _sidecar(work, imp).exists():
+                out = (p.stdout + p.stderr).strip()[-2000:]
+                return lines, [f"{mod}: verify of the import {imp} failed (exit {p.returncode}):\n{out}"]
         p = _llmll(work, "check", f"{mod}.llmll")
         if p.returncode != 0:
             out = (p.stdout + p.stderr).strip()
@@ -387,7 +416,7 @@ _NAMECH = r"A-Za-z0-9?!_\-"
 _ROOT_START = r"(?<![A-Za-z0-9._~$\-])"
 _PATH_TOKEN = re.compile(_ROOT_START + r"/(?:Volumes|Users|home|private|tmp|var)/[^\s\"'`,;()\[\]{}<>]*")
 FORBIDDEN = ("fills/", "pnmhdr.llmll", "pnm.llmll", "examples/", "/Volumes/", "/Users/",
-             "llmll-worktrees")
+             "llmll-worktrees", "pngref")
 FORBIDDEN_ROOTS = ("/home/", "/private/", "/tmp/", "/var/")
 REFINE_DEPTH_CAP = 2
 REFINE_MAX_NEW = 3
@@ -1329,10 +1358,10 @@ lists the open holes; the task is done when it lists none.
 Limits: at most 5 tries per hole, and 15 try or refine runs in all.
 
 For the language, read only these line ranges:
-- $LLMLL_DOCS/LLMLL.md lines 501-598 (def, def-shell,
-  recursion, result), 1123-1264 (verification scope, body-faithful
-  verification), 1332-1377 (holes), 2454-2635 (hole delegation,
-  JSON-Patch, checkout), 3513-3566 (bytes operations)
+- $LLMLL_DOCS/LLMLL.md lines 509-598 (def, def-shell,
+  recursion, result), 1131-1274 (verification scope, body-faithful
+  verification), 1342-1387 (holes), 2464-2645 (hole delegation,
+  JSON-Patch, checkout), 3524-3577 (bytes operations)
 - $LLMLL_DOCS/docs/getting-started.md lines 714-835
   (checkout, patch, refine)
 Besides these, read only {sandbox}/{module}.llmll and the files you write.
@@ -1347,15 +1376,35 @@ Rules:
   allowed.
 - Write no string literal with an escape sequence; write a LF byte as
   (bytes-make 1 10). fn is a reserved word.
+{rule}{extra}
+Report: the holes still open (none on success), the last verdict per
+hole, the number of runs, and every new function you added.
+"""
+
+
+Y4M_RULE = """\
 - No y4m-hdr function and no y4m decode function (y4m-w, y4m-h, y4m-fn,
   y4m-fd, header-end, frame-count, frame-start, frame, luma), and none of
   their new functions, calls bytes-make, bytes-tabulate, bytes-concat,
   bytes-concat-many, bytes-from-string or bytes-from-list: they read and
   slice only.
-{extra}
-Report: the holes still open (none on success), the last verdict per
-hole, the number of runs, and every new function you added.
 """
+# PNG-FILTER-1: the rule names no FORBIDDEN string (audit_brief refuses one
+# outside the contract block, and the rule is rendered there).
+PNG_RULE = ("- Do not read the Python reference, the tests or other fills: the contract above is "
+            "the specification. The PNG modules take s, the bytes of one row, not a width.\n")
+Y4M_RULE_MODULES = ("y4m-hdr", "y4m")
+PNG_MODULES = ("pngf", "at-pngf", "at-avgk", "at-avg", "pngunf", "at-paeth", "pngfilt")
+
+
+def module_rule(module: str) -> str:
+    """The brief's module rule: the y4m rule for y4m-hdr and y4m, the PNG rule
+    for the seven PNG modules, none for any other module."""
+    if module in Y4M_RULE_MODULES:
+        return Y4M_RULE
+    if module in PNG_MODULES:
+        return PNG_RULE
+    return ""
 
 
 def _section(dir: Path, module: str) -> list[str]:
@@ -1447,7 +1496,7 @@ def render_brief(dir: Path, module: str, fn: str, sandbox: str, label: str, chec
         raise ToolError(f"the sandbox {sandbox} is not under DIR: a saved brief names it relative to $REPO")
     return BRIEF.format(module=module, fn=fn, label=scrub(label, dir), sandbox=sandbox,
                         intro=render_intro(dir, module), entry=render_entry(dir, module, fn),
-                        checkout=scrub(checkout_text.strip(), dir), extra=extra)
+                        checkout=scrub(checkout_text.strip(), dir), rule=module_rule(module), extra=extra)
 
 
 def substitute(saved: str, dir: Path) -> str:

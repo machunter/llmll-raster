@@ -1,0 +1,18 @@
+;; PNG-FILTER-1, level L1. The skeleton of the hole workflow: every body
+;; is a typed hole, filled by tools/holes.py from fills/at-pngf.sexp.
+;; Contracts: CONTRACTS.md (normative).
+(module at-pngf
+  (import pngf)
+  (export none-at sub-at up-at)
+  (def none-at [buf: bytes s: int h: int c: int i: int] -> int
+    (pre (and (and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* s h) 268435456) (= (bytes-length buf) (* s h)))))) (and (>= i 0) (< i (* h (+ s 1))))))
+    (post (and (=> (= (mod i (+ s 1)) 0) (= result 0)) (=> (> (mod i (+ s 1)) 0) (= result (bytes-get buf (- (- i (/ i (+ s 1))) 1))))))
+    ?none-at-body)
+  (def sub-at [buf: bytes s: int h: int c: int i: int] -> int
+    (pre (and (and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* s h) 268435456) (= (bytes-length buf) (* s h)))))) (and (>= i 0) (< i (* h (+ s 1))))))
+    (post (and (=> (= (mod i (+ s 1)) 0) (= result 1)) (and (=> (and (> (mod i (+ s 1)) 0) (<= (mod i (+ s 1)) c)) (= result (bytes-get buf (- (- i (/ i (+ s 1))) 1)))) (=> (> (mod i (+ s 1)) c) (= result (mod (+ (- (bytes-get buf (- (- i (/ i (+ s 1))) 1)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c))) 256) 256))))))
+    ?sub-at-body)
+  (def up-at [buf: bytes s: int h: int c: int i: int] -> int
+    (pre (and (and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* s h) 268435456) (= (bytes-length buf) (* s h)))))) (and (>= i 0) (< i (* h (+ s 1))))))
+    (post (and (=> (= (mod i (+ s 1)) 0) (= result 2)) (and (=> (and (> (mod i (+ s 1)) 0) (< i (+ s 1))) (= result (bytes-get buf (- (- i (/ i (+ s 1))) 1)))) (=> (and (> (mod i (+ s 1)) 0) (>= i (+ s 1))) (= result (mod (+ (- (bytes-get buf (- (- i (/ i (+ s 1))) 1)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s))) 256) 256))))))
+    ?up-at-body))

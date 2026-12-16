@@ -142,9 +142,12 @@ def test_s2_skeleton_shape(tmp_path):
 
 
 def test_s3_contracts_read_the_skeleton_when_the_module_is_missing(tmp_path):
-    """S3. With no root Y4M module, contracts.py reads holed/<m>.llmll: all 65
-    functions of 12 modules match. Without holed/ it is a read error (exit 2)
-    naming y4m-hdr."""
+    """S3. With no root Y4M module, contracts.py reads holed/<m>.llmll: all 77
+    functions of 19 modules match (the seven PNG-FILTER-1 skeletons too:
+    pngf, at-pngf, at-avgk, at-avg, pngunf, at-paeth and pngfilt), plus the
+    functions split from pngunf's hole (holes.splits), which the root
+    pngunf.llmll holds once it is filled. Without holed/ it is a read error
+    (exit 2) naming y4m-hdr."""
     src = tmp_path / "src"
     src.mkdir()
     shutil.copy(IMAGE / "CONTRACTS.md", src / "CONTRACTS.md")
@@ -153,9 +156,11 @@ def test_s3_contracts_read_the_skeleton_when_the_module_is_missing(tmp_path):
             shutil.copy(f, src / f.name)
     shutil.copytree(IMAGE_TOOLS, src / "tools", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(IMAGE / "holed", src / "holed")
+    # fills/ names the functions split from a hole (pngunf's, holes.splits).
+    shutil.copytree(IMAGE / "fills", src / "fills")
     ok = _tool("contracts.py", "--dir", str(src), tools=src / "tools")
     assert ok.returncode == 0, ok.stdout + ok.stderr
-    assert ok.stdout.strip().splitlines()[-1] == "contracts: 65 functions in 12 modules match"
+    assert ok.stdout.strip().splitlines()[-1] == f"contracts: {77 + len(holes.splits(IMAGE, 'pngunf'))} functions in 19 modules match"
     shutil.rmtree(src / "holed")
     bad = _tool("contracts.py", "--dir", str(src), tools=src / "tools")
     assert bad.returncode == 2, bad.stdout + bad.stderr

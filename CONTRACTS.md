@@ -499,3 +499,103 @@ header (no `C`).
 - post: `(> (bytes-length result) (bytes-length buf))`
 - sig: `[buf: bytes w: int h: int rn: int rd: int] -> bytes`
 - does: The header line `YUV4MPEG2 W<w> H<h> F<rn>:<rd>` LF (no `C`: 4:2:0 by default), then `(frames-out buf (frame-size w h) 0)`. `buf` holds whole frame payloads.
+
+## pngf
+
+Level L0 (PNG-FILTER-1). The PNG filter kernels on 8-bit bytes (PNG section 9). Built through the hole workflow (`holed/pngf.llmll`, `fills/pngf.sexp`). Every function has an exact post and is in the covered target. `mod` is only ever applied to a nonnegative dividend.
+
+### paeth-v
+- pre: `(and (and (>= a 0) (<= a 255)) (and (and (>= b 0) (<= b 255)) (and (>= c 0) (<= c 255))))`
+- post: `(and (=> (and (<= (max (- b c) (- c b)) (max (- a c) (- c a))) (<= (max (- b c) (- c b)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b))))) (= result a)) (and (=> (and (not (and (<= (max (- b c) (- c b)) (max (- a c) (- c a))) (<= (max (- b c) (- c b)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b)))))) (<= (max (- a c) (- c a)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b))))) (= result b)) (=> (and (not (and (<= (max (- b c) (- c b)) (max (- a c) (- c a))) (<= (max (- b c) (- c b)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b)))))) (> (max (- a c) (- c a)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b))))) (= result c))))`
+- sig: `[a: int b: int c: int] -> int`
+- does: The Paeth predictor (PNG section 9.4): the one of `a` (left), `b` (above), `c` (above left) nearest `p = a + b - c`, ties to `a`, then `b`. `|p - a| = |b - c|`, `|p - b| = |a - c|`, `|p - c| = |a + b - 2c|`.
+
+### avg-v
+- pre: `(and (and (>= a 0) (<= a 255)) (and (>= b 0) (<= b 255)))`
+- post: `(and (= result (/ (+ a b) 2)) (and (>= result 0) (<= result 255)))`
+- sig: `[a: int b: int] -> int`
+- does: The Average predictor: `(a + b) / 2`, rounded down.
+
+### filt-v
+- pre: `(and (and (>= x 0) (<= x 255)) (and (>= p 0) (<= p 255)))`
+- post: `(and (= result (mod (+ (- x p) 256) 256)) (and (>= result 0) (<= result 255)))`
+- sig: `[x: int p: int] -> int`
+- does: One filtered byte: `x - p` modulo 256. The dividend `x - p + 256` is at least 1, so `mod` means the same under every sign convention.
+
+### recon-v
+- pre: `(and (and (>= f 0) (<= f 255)) (and (>= p 0) (<= p 255)))`
+- post: `(and (= result (mod (+ f p) 256)) (and (>= result 0) (<= result 255)))`
+- sig: `[f: int p: int] -> int`
+- does: One reconstructed byte: `f + p` modulo 256. The inverse of `filt-v`.
+
+## at-pngf
+
+Level L1 (PNG-FILTER-1). Per-index generators of the filtered stream, filter types 0 to 2, one filter type on every row. Built through the hole workflow (`holed/at-pngf.llmll`, `fills/at-pngf.sexp`). Every input of a filtered byte is a raw byte, so each post fixes the byte exactly: covered target. The raster is `h` rows of `s` bytes: `s` is `w c`, the bytes of one row, `c` is 1 or 3 and `bpp = c`. The generators take `s`, not `w`: with `w` every post holds the product `w c`, and the solver needs more than its default 2048 MB for `sub-at` alone (PNG-FILTER-1 step 1, measured).
+
+### none-at
+- pre: `(and (and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* s h) 268435456) (= (bytes-length buf) (* s h)))))) (and (>= i 0) (< i (* h (+ s 1)))))`
+- post: `(and (=> (= (mod i (+ s 1)) 0) (= result 0)) (=> (> (mod i (+ s 1)) 0) (= result (bytes-get buf (- (- i (/ i (+ s 1))) 1)))))`
+- sig: `[buf: bytes s: int h: int c: int i: int] -> int`
+- does: Byte `i` of the filtered stream of the raster `buf`: `h` rows of `1 + s` bytes, each a filter type byte, then the row filtered with that type. With `r = s + 1`: the type byte when `i mod r = 0`; else `x`, the raw byte at `i - i / r - 1`, minus the predictor modulo 256. Off the image's edge `a`, `b`, `c` are 0 (`bpp = c`). Type 0, None: the predictor is 0.
+
+### sub-at
+- pre: `(and (and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* s h) 268435456) (= (bytes-length buf) (* s h)))))) (and (>= i 0) (< i (* h (+ s 1)))))`
+- post: `(and (=> (= (mod i (+ s 1)) 0) (= result 1)) (and (=> (and (> (mod i (+ s 1)) 0) (<= (mod i (+ s 1)) c)) (= result (bytes-get buf (- (- i (/ i (+ s 1))) 1)))) (=> (> (mod i (+ s 1)) c) (= result (mod (+ (- (bytes-get buf (- (- i (/ i (+ s 1))) 1)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c))) 256) 256)))))`
+- sig: `[buf: bytes s: int h: int c: int i: int] -> int`
+- does: Byte `i` of the filtered stream of the raster `buf`: `h` rows of `1 + s` bytes, each a filter type byte, then the row filtered with that type. With `r = s + 1`: the type byte when `i mod r = 0`; else `x`, the raw byte at `i - i / r - 1`, minus the predictor modulo 256. Off the image's edge `a`, `b`, `c` are 0 (`bpp = c`). Type 1, Sub: the predictor is `a`.
+
+### up-at
+- pre: `(and (and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* s h) 268435456) (= (bytes-length buf) (* s h)))))) (and (>= i 0) (< i (* h (+ s 1)))))`
+- post: `(and (=> (= (mod i (+ s 1)) 0) (= result 2)) (and (=> (and (> (mod i (+ s 1)) 0) (< i (+ s 1))) (= result (bytes-get buf (- (- i (/ i (+ s 1))) 1)))) (=> (and (> (mod i (+ s 1)) 0) (>= i (+ s 1))) (= result (mod (+ (- (bytes-get buf (- (- i (/ i (+ s 1))) 1)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s))) 256) 256)))))`
+- sig: `[buf: bytes s: int h: int c: int i: int] -> int`
+- does: Byte `i` of the filtered stream of the raster `buf`: `h` rows of `1 + s` bytes, each a filter type byte, then the row filtered with that type. With `r = s + 1`: the type byte when `i mod r = 0`; else `x`, the raw byte at `i - i / r - 1`, minus the predictor modulo 256. Off the image's edge `a`, `b`, `c` are 0 (`bpp = c`). Type 2, Up: the predictor is `b`.
+
+## at-avgk
+
+Level L1 (PNG-FILTER-1). The interior kernel of filter type 3, Average, indexed by `k`, the index of the raw byte. Built through the hole workflow (`holed/at-avgk.llmll`, `fills/at-avgk.sexp`). Covered target. `at-avg.avg-at` calls it where both neighbours are in the image. A module of its own: with this kernel split out, `avg-at` verifies in 18 s at 0.8 GB and its sampled mutants stay under 1.5 GB; as one function, 3 of its 8 sampled mutants stopped at the 2048 MB limit (PNG-FILTER-1 planning, measured).
+
+### avg-k
+- pre: `(and (and (>= s 1) (or (= c 1) (= c 3))) (and (>= (- k s) 0) (and (>= (- k c) 0) (< k (bytes-length buf)))))`
+- post: `(= result (mod (+ (- (bytes-get buf k) (/ (+ (bytes-get buf (- k c)) (bytes-get buf (- k s))) 2)) 256) 256))`
+- sig: `[buf: bytes s: int c: int k: int] -> int`
+- does: One Average-filtered byte at the raw index `k`: `x = buf[k]`, `a = buf[k - c]`, `b = buf[k - s]`, and the result is `x - (a + b) / 2` modulo 256, with `/` rounding down. It does not check that `k - c` is in the row of `k`; its caller does.
+
+## at-avg
+
+Level L1, after `at-avgk` (PNG-FILTER-1). The per-index generator of filter type 3, Average, as `at-pngf`. Built through the hole workflow (`holed/at-avg.llmll`, `fills/at-avg.sexp`). Covered target. Its own module: with the three `at-pngf` generators in one module the solver needs more than 2048 MB (measured). Where both neighbours are in the image it calls `at-avgk.avg-k`.
+
+### avg-at
+- pre: `(and (and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* s h) 268435456) (= (bytes-length buf) (* s h)))))) (and (>= i 0) (< i (* h (+ s 1)))))`
+- post: `(and (=> (= (mod i (+ s 1)) 0) (= result 3)) (and (=> (and (and (> (mod i (+ s 1)) 0) (<= (mod i (+ s 1)) c)) (< i (+ s 1))) (= result (bytes-get buf (- (- i (/ i (+ s 1))) 1)))) (and (=> (and (> (mod i (+ s 1)) c) (< i (+ s 1))) (= result (mod (+ (- (bytes-get buf (- (- i (/ i (+ s 1))) 1)) (/ (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c)) 2)) 256) 256))) (and (=> (and (and (> (mod i (+ s 1)) 0) (<= (mod i (+ s 1)) c)) (>= i (+ s 1))) (= result (mod (+ (- (bytes-get buf (- (- i (/ i (+ s 1))) 1)) (/ (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s)) 2)) 256) 256))) (=> (and (> (mod i (+ s 1)) c) (>= i (+ s 1))) (= result (mod (+ (- (bytes-get buf (- (- i (/ i (+ s 1))) 1)) (/ (+ (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s))) 2)) 256) 256)))))))`
+- sig: `[buf: bytes s: int h: int c: int i: int] -> int`
+- does: Byte `i` of the filtered stream of the raster `buf`: `h` rows of `1 + s` bytes, each a filter type byte, then the row filtered with that type. With `r = s + 1`: the type byte when `i mod r = 0`; else `x`, the raw byte at `i - i / r - 1`, minus the predictor modulo 256. Off the image's edge `a`, `b`, `c` are 0 (`bpp = c`). Type 3, Average: the predictor is `(a + b) / 2`, rounded down.
+
+## pngunf
+
+Level L1 (PNG-FILTER-1). Reconstruction: the inverse of the PNG row filters. Built through the hole workflow (`holed/pngunf.llmll`, `fills/pngunf.sexp`). It imports `pngf` only, never a generator, so it is filled before `at-paeth` and does not depend on it. `unfilter` is `def-shell` and shape-verified (F1); an agent may split it with `llmll refine`, and a split function takes its class rules. It takes `s`, the bytes of one row (`w c`).
+
+### unfilter
+- pre: `(and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* s h) 268435456) (= (bytes-length f) (* h (+ s 1)))))))`
+- post: `(or (= (bytes-length result) 0) (= (bytes-length result) (* s h)))`
+- sig: `[f: bytes s: int h: int c: int] -> bytes`
+- does: The raster reconstructed from the filtered stream `f` (PNG section 9): row by row, each byte `pngf.recon-v` of the filtered byte and the predictor of the row's type byte, where `a` and `c` are reconstructed bytes and 0 off the edge. No bytes when a type byte is above 4. `pngf.paeth-v`, `pngf.avg-v` and `pngf.recon-v` give the predictors and the bytes. Sequential (Sub, Average and Paeth read the reconstructed byte to the left), so not a `bytes-tabulate`; `def-shell` and shape-verified (F1).
+
+## at-paeth
+
+Level L1 (PNG-FILTER-1). The per-index generator of filter type 4, Paeth, as `at-pngf`. Built through the hole workflow (`holed/at-paeth.llmll`, `fills/at-paeth.sexp`). Covered target.
+
+### paeth-at
+- pre: `(and (and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* s h) 268435456) (= (bytes-length buf) (* s h)))))) (and (>= i 0) (< i (* h (+ s 1)))))`
+- post: `(and (=> (= (mod i (+ s 1)) 0) (= result 4)) (and (=> (and (and (> (mod i (+ s 1)) 0) (<= (mod i (+ s 1)) c)) (< i (+ s 1))) (= result (bytes-get buf (- (- i (/ i (+ s 1))) 1)))) (and (=> (and (> (mod i (+ s 1)) c) (< i (+ s 1))) (= result (mod (+ (- (bytes-get buf (- (- i (/ i (+ s 1))) 1)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c))) 256) 256))) (and (=> (and (and (> (mod i (+ s 1)) 0) (<= (mod i (+ s 1)) c)) (>= i (+ s 1))) (= result (mod (+ (- (bytes-get buf (- (- i (/ i (+ s 1))) 1)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s))) 256) 256))) (and (=> (and (and (> (mod i (+ s 1)) c) (>= i (+ s 1))) (and (<= (max (- (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s)) (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c))) (- (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s)))) (max (- (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c)) (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c))) (- (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c))))) (<= (max (- (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s)) (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c))) (- (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s)))) (max (- (+ (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s))) (* 2 (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c)))) (- (* 2 (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c))) (+ (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s)))))))) (= result (mod (+ (- (bytes-get buf (- (- i (/ i (+ s 1))) 1)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c))) 256) 256))) (and (=> (and (and (> (mod i (+ s 1)) c) (>= i (+ s 1))) (and (not (and (<= (max (- (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s)) (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c))) (- (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s)))) (max (- (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c)) (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c))) (- (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c))))) (<= (max (- (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s)) (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c))) (- (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s)))) (max (- (+ (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s))) (* 2 (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c)))) (- (* 2 (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c))) (+ (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s)))))))) (<= (max (- (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c)) (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c))) (- (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c)))) (max (- (+ (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s))) (* 2 (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c)))) (- (* 2 (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c))) (+ (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s)))))))) (= result (mod (+ (- (bytes-get buf (- (- i (/ i (+ s 1))) 1)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s))) 256) 256))) (=> (and (and (> (mod i (+ s 1)) c) (>= i (+ s 1))) (and (not (and (<= (max (- (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s)) (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c))) (- (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s)))) (max (- (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c)) (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c))) (- (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c))))) (<= (max (- (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s)) (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c))) (- (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s)))) (max (- (+ (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s))) (* 2 (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c)))) (- (* 2 (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c))) (+ (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s)))))))) (> (max (- (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c)) (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c))) (- (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c)))) (max (- (+ (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s))) (* 2 (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c)))) (- (* 2 (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c))) (+ (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) c)) (bytes-get buf (- (- (- i (/ i (+ s 1))) 1) s)))))))) (= result (mod (+ (- (bytes-get buf (- (- i (/ i (+ s 1))) 1)) (bytes-get buf (- (- (- (- i (/ i (+ s 1))) 1) s) c))) 256) 256)))))))))`
+- sig: `[buf: bytes s: int h: int c: int i: int] -> int`
+- does: Byte `i` of the filtered stream of the raster `buf`: `h` rows of `1 + s` bytes, each a filter type byte, then the row filtered with that type. With `r = s + 1`: the type byte when `i mod r = 0`; else `x`, the raw byte at `i - i / r - 1`, minus the predictor modulo 256. Off the image's edge `a`, `b`, `c` are 0 (`bpp = c`). Type 4, Paeth. On the first row `b = c = 0` and the predictor is `a`; in the first `c` bytes of a row `a = c = 0` and it is `b`; elsewhere it is `pngf.paeth-v a b c`. Its own module: its post is the largest of the item.
+
+## pngfilt
+
+Level L2 (PNG-FILTER-1). Whole-image filtering. Built through the hole workflow (`holed/pngfilt.llmll`, `fills/pngfilt.sexp`). `filter` is one `bytes-tabulate` over a generator, like `ops`, and states the length only (shape-verified, outside the covered target). It takes `s`, the bytes of one row (`w c`), as the generators do.
+
+### filter
+- pre: `(and (and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* s h) 268435456) (= (bytes-length buf) (* s h)))))) (and (>= ft 0) (<= ft 4)))`
+- post: `(= (bytes-length result) (* h (+ s 1)))`
+- sig: `[buf: bytes s: int h: int c: int ft: int] -> bytes`
+- does: The filtered stream of the raster with filter type `ft` on every row: one `bytes-tabulate` of length `h (s + 1)` over the generator of `ft` (`at-pngf.none-at`, `at-pngf.sub-at`, `at-pngf.up-at`, `at-avg.avg-at`, `at-paeth.paeth-at`), with the arguments `buf s h c`.

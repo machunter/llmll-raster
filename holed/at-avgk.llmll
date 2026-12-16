@@ -1,0 +1,10 @@
+;; PNG-FILTER-1, level L1. The skeleton of the hole workflow: every body
+;; is a typed hole, filled by tools/holes.py from fills/at-avgk.sexp.
+;; Contracts: CONTRACTS.md (normative).
+(module at-avgk
+  (import pngf)
+  (export avg-k)
+  (def avg-k [buf: bytes s: int c: int k: int] -> int
+    (pre (and (and (>= s 1) (or (= c 1) (= c 3))) (and (>= (- k s) 0) (and (>= (- k c) 0) (< k (bytes-length buf))))))
+    (post (= result (mod (+ (- (bytes-get buf k) (/ (+ (bytes-get buf (- k c)) (bytes-get buf (- k s))) 2)) 256) 256)))
+    ?avg-k-body))

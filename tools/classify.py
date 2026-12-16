@@ -56,6 +56,11 @@ LEVELS = {
     "main": "shell",
     # IMAGE-LIB-2: the second shell, the Y4M commands.
     "video": "shell",
+    # PNG-FILTER-1: the PNG filter kernels (L0), the generators and the
+    # reconstruction (L1), the filter (L2).
+    "pngf": "L0",
+    "pngunf": "L1", "at-pngf": "L1", "at-avgk": "L1", "at-avg": "L1", "at-paeth": "L1",
+    "pngfilt": "L2",
 }
 TIMEOUT_S = 600
 

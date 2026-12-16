@@ -1,0 +1,21 @@
+;; PNG-FILTER-1, level L0. The skeleton of the hole workflow: every body
+;; is a typed hole, filled by tools/holes.py from fills/pngf.sexp.
+;; Contracts: CONTRACTS.md (normative).
+(module pngf
+  (export paeth-v avg-v filt-v recon-v)
+  (def paeth-v [a: int b: int c: int] -> int
+    (pre (and (and (>= a 0) (<= a 255)) (and (and (>= b 0) (<= b 255)) (and (>= c 0) (<= c 255)))))
+    (post (and (=> (and (<= (max (- b c) (- c b)) (max (- a c) (- c a))) (<= (max (- b c) (- c b)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b))))) (= result a)) (and (=> (and (not (and (<= (max (- b c) (- c b)) (max (- a c) (- c a))) (<= (max (- b c) (- c b)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b)))))) (<= (max (- a c) (- c a)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b))))) (= result b)) (=> (and (not (and (<= (max (- b c) (- c b)) (max (- a c) (- c a))) (<= (max (- b c) (- c b)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b)))))) (> (max (- a c) (- c a)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b))))) (= result c)))))
+    ?paeth-v-body)
+  (def avg-v [a: int b: int] -> int
+    (pre (and (and (>= a 0) (<= a 255)) (and (>= b 0) (<= b 255))))
+    (post (and (= result (/ (+ a b) 2)) (and (>= result 0) (<= result 255))))
+    ?avg-v-body)
+  (def filt-v [x: int p: int] -> int
+    (pre (and (and (>= x 0) (<= x 255)) (and (>= p 0) (<= p 255))))
+    (post (and (= result (mod (+ (- x p) 256) 256)) (and (>= result 0) (<= result 255))))
+    ?filt-v-body)
+  (def recon-v [f: int p: int] -> int
+    (pre (and (and (>= f 0) (<= f 255)) (and (>= p 0) (<= p 255))))
+    (post (and (= result (mod (+ f p) 256)) (and (>= result 0) (<= result 255))))
+    ?recon-v-body))

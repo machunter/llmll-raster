@@ -1,0 +1,10 @@
+;; PNG-FILTER-1, level L1. The skeleton of the hole workflow: every body
+;; is a typed hole, filled by tools/holes.py from fills/pngunf.sexp.
+;; Contracts: CONTRACTS.md (normative).
+(module pngunf
+  (import pngf)
+  (export unfilter)
+  (def-shell unfilter [f: bytes s: int h: int c: int] -> bytes
+    (pre (and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* s h) 268435456) (= (bytes-length f) (* h (+ s 1))))))))
+    (post (or (= (bytes-length result) 0) (= (bytes-length result) (* s h))))
+    ?unfilter-body))

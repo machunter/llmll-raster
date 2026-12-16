@@ -1,0 +1,12 @@
+;; PNG-FILTER-1, level L2. The skeleton of the hole workflow: every body
+;; is a typed hole, filled by tools/holes.py from fills/pngfilt.sexp.
+;; Contracts: CONTRACTS.md (normative).
+(module pngfilt
+  (import at-pngf)
+  (import at-avg)
+  (import at-paeth)
+  (export filter)
+  (def filter [buf: bytes s: int h: int c: int ft: int] -> bytes
+    (pre (and (and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* s h) 268435456) (= (bytes-length buf) (* s h)))))) (and (>= ft 0) (<= ft 4))))
+    (post (= (bytes-length result) (* h (+ s 1))))
+    ?filter-body))

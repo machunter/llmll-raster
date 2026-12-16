@@ -1367,8 +1367,10 @@ def test_r1_the_ratchet_passes_on_the_tree(tmp_path):
     22 functions of F1's target plus, IMAGE-LIB-2, the 6 y4m-hdr kernels and
     the 2 covered split functions of y4m (hdr-byte, size-code): 30 covered of
     104 classified (58 IMAGE-LIB-1 functions, 13 of y4m-hdr, 16 of y4m with
-    its 4 split functions, 17 of video). COVERED.json's mode is the CI
-    sample's."""
+    its 4 split functions, 17 of video). PNG-FILTER-1 adds 9 covered PNG
+    functions (pngf's 4 kernels, at-pngf's 3 generators, avg-k, avg-at) and
+    pngunf's 3 (unfilter and its 2 split functions, F1): 39 covered of 116.
+    COVERED.json's mode is the CI sample's."""
     src = _image_copy_with_baselines(tmp_path)
     md = tmp_path / "summary.md"
     p = _ratchet(src, tmp_path, _summary(tmp_path), "--markdown", str(md))
@@ -1379,8 +1381,8 @@ def test_r1_the_ratchet_passes_on_the_tree(tmp_path):
     assert "PARTIAL" not in p.stdout
     base = json.loads((IMAGE / "COVERED.json").read_text())["functions"]
     covered = sorted(k for k, v in base.items() if v == "covered")
-    assert len(covered) == 22 + 6 + 2
-    assert "ratchet: 30 covered of 104 functions classified" in p.stdout and len(base) == 104
+    assert len(covered) == 22 + 6 + 2 + 9
+    assert "ratchet: 39 covered of 116 functions classified" in p.stdout and len(base) == 116
     assert not any(k.startswith(("ops.", "pnm.", "main.", "video.", "at-blur.")) for k in covered)
     assert json.loads((IMAGE / "RATE.json").read_text())["mode"] == "first 8 per covered function"
     assert "Result: passed" in md.read_text()
