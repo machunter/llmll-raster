@@ -10,8 +10,8 @@ The reference follows the PNG specification, section 9, at 8 bits per sample
 with `bpp = c`: filter types 0 None, 1 Sub, 2 Up, 3 Average, 4 Paeth, where
 `a` is the byte `c` to the left, `b` the byte above, `c` the byte above left,
 each 0 off the image's edge. A raster is `h` rows of `s` bytes, `s` the bytes
-of one row (`w c`), as the seven PNG modules (pngf, at-pngf, at-avgk, at-avg,
-pngunf, at-paeth, pngfilt) take it. It holds no llmll code: it is the oracle
+of one row (`w c`), as the PNG modules (pngf, at-pngf, at-avgk, at-avg,
+pngunf, at-paeth, at-paethr, pngfilt) take it. It holds no llmll code: it is the oracle
 the contracts are written against, the oracle of `pngunf` and `pngfilt`, and
 `tools/pngff.py refcheck` checks its `unfilter` against ffmpeg's PNG files.
 """

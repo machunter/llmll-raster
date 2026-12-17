@@ -88,8 +88,8 @@ it reaches `fills/`, and so does every free text of a saved brief (the
 checkout response, `--agent`, `--case` and the retry history). `brief`
 refuses (exit 2) a sandbox outside DIR, which a saved brief could not name
 relative to `$REPO`. The brief's last rule is the module's: the y4m
-read-and-slice rule for y4m-hdr and y4m, and for the seven PNG modules of
-PNG-FILTER-1 a rule that keeps the Python reference out (audit (e2) forbids
+read-and-slice rule for y4m-hdr and y4m, and for the PNG modules of
+PNG-FILTER-1 and PNG-FILTER-2 (holes.PNG_MODULES) a rule that keeps the Python reference out (audit (e2) forbids
 `pngref`). Audit (e2) forbids, beside the plan's strings, the
 other machine roots `scrub` maps: /home/, /private/, /tmp/ and /var/.
 `scrub` rewrites a machine root, and (e2) refuses one of those four, only at
@@ -1416,12 +1416,12 @@ Y4M_RULE = """\
 PNG_RULE = ("- Do not read the Python reference, the tests or other fills: the contract above is "
             "the specification. The PNG modules take s, the bytes of one row, not a width.\n")
 Y4M_RULE_MODULES = ("y4m-hdr", "y4m")
-PNG_MODULES = ("pngf", "at-pngf", "at-avgk", "at-avg", "pngunf", "at-paeth", "pngfilt")
+PNG_MODULES = ("pngf", "at-pngf", "at-avgk", "at-avg", "pngunf", "at-paeth", "at-paethr", "pngfilt")
 
 
 def module_rule(module: str) -> str:
     """The brief's module rule: the y4m rule for y4m-hdr and y4m, the PNG rule
-    for the seven PNG modules, none for any other module."""
+    for the PNG modules, none for any other module."""
     if module in Y4M_RULE_MODULES:
         return Y4M_RULE
     if module in PNG_MODULES:

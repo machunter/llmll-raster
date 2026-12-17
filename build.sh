@@ -39,7 +39,7 @@
 #   ./build.sh --refill [--stage S]
 #                          first replays the hole workflow (tools/holes.py
 #                          refill y4m-hdr y4m pngf pngunf at-pngf at-avgk
-#                          at-avg at-paeth: holed/ plus fills/, patched in sequence,
+#                          at-avg at-paeth at-paethr pngfilt: holed/ plus fills/, patched in sequence,
 #                          must give the root y4m-hdr.llmll, y4m.llmll and
 #                          the PNG modules byte for byte), then the stage
 #   ./build.sh --mutants [ARGS]
@@ -55,8 +55,9 @@
 # a time, leaf first. All verify output goes to work/ (scratch, ignored).
 #   level 0: px geom pngf
 #   level 1: at-px at-flip at-crop at-resize at-blur pnmhdr y4m-hdr pngunf
-#            at-pngf at-avgk at-avg at-paeth (at-avg after at-avgk, its import)
-#   level 2: ops pnm y4m
+#            at-pngf at-avgk at-avg at-paeth at-paethr (at-avg after at-avgk,
+#            its import)
+#   level 2: ops pnm y4m pngfilt
 #   shell:   main, then video (the Y4M commands; a program apart from main
 #            because a build's top-level names share one scope, LLMLL.md 8.5,
 #            and the PNM and Y4M codecs share names)
@@ -110,6 +111,14 @@
 # L1) is generated the same way and required covered. It verifies only with
 # its solver-limits.txt line (user decision 2026-12-16), and pngprops checks
 # its round trip too.
+# PNG-FILTER-2 (whole-image filtering): pngfilt.filter (level L2) tabulates
+# the generator of its filter type; for type 4 that is at-paethr.paethr-at
+# (level L1), paeth-at's body with a byte-range post (user decision
+# 2026-12-17: over paeth-at, bytes-tabulate's obligation T3 gave no verdict in
+# 900 s). Both are generated the same way and required shape-verified, not
+# covered. pngprops checks filter's round trip for every type and filter type
+# 4 against paeth-at; tools/pngff.py filt checks filter's rows against
+# ffmpeg's.
 set -e
 cd "$(dirname "$0")"
 # The llmll binary: LLMLL_BIN, else LLMLL, else `llmll` on PATH. It must be
@@ -135,7 +144,7 @@ L1="at-px at-flip at-crop at-resize at-blur"
 L2="ops"
 L5="pnmhdr pnm"
 L6="y4m-hdr y4m"
-L7="pngf pngunf at-pngf at-avgk at-avg at-paeth"
+L7="pngf pngunf at-pngf at-avgk at-avg at-paeth at-paethr pngfilt"
 STAGE=all
 if [ "$1" = "--stage" ]; then
   STAGE=$2
@@ -158,8 +167,8 @@ fi
 python3 -I tools/contracts.py $(echo "$MODULES" | sed 's/ main//')
 python3 -I tools/contracts.py --holed y4m-hdr y4m
 python3 -I tools/holes.py check y4m-hdr y4m
-python3 -I tools/contracts.py --holed pngf at-pngf at-avgk at-avg pngunf at-paeth pngfilt
-python3 -I tools/holes.py check pngf at-pngf at-avgk at-avg pngunf at-paeth pngfilt
+python3 -I tools/contracts.py --holed pngf at-pngf at-avgk at-avg pngunf at-paeth at-paethr pngfilt
+python3 -I tools/holes.py check pngf at-pngf at-avgk at-avg pngunf at-paeth at-paethr pngfilt
 python3 -I tools/pngref.py contracts
 mkdir -p work
 rm -rf work/build
@@ -177,7 +186,7 @@ done
 COVERED=
 for m in $MODULES; do
   case "$m" in
-    at-blur|ops|pnmhdr|pnm|y4m-hdr|y4m|pngunf|main) ;;
+    at-blur|ops|pnmhdr|pnm|y4m-hdr|y4m|pngunf|at-paethr|pngfilt|main) ;;
     *) COVERED="$COVERED $m" ;;
   esac
 done
@@ -295,12 +304,27 @@ sys.exit(1 if bad or missing else 0)' work/classify-pngunf.json
     ;;
 esac
 case " $MODULES " in
-  *" at-avg "*)
+  *" pngfilt "*)
+    # PNG-FILTER-2: filter and the type-4 generator it tabulates, shape-verified.
+    python3 -I tools/classify.py --require-class shape-verified at-paethr pngfilt
+    # filter against ffmpeg: every row of each PNG of tools/pngff.py CASES
+    # equals the same row of pngfilt.filter with that row's type.
+    if command -v ffmpeg >/dev/null 2>&1; then
+      rm -rf work/pngff-filt
+      python3 -I tools/pngff.py filt work/build work/pngff-filt
+    else
+      echo "pngff: skipped: no ffmpeg on PATH"
+      if [ -n "$CI" ]; then exit 1; fi
+    fi
+    ;;
+esac
+case " $MODULES " in
+  *" pngfilt "*)
     case " $MODULES " in
       *" pngunf "*)
         echo "test: pngprops"
         # The JSON check below decides: every round-trip property must
-        # pass, none skipped, at least the six of pngprops.llmll.
+        # pass, none skipped, at least the twelve of pngprops.llmll.
         ( cd work/build && "$LLMLL" --json test pngprops.llmll ) > work/pngprops.json || true
         python3 -I -c 'import json, sys
 d = json.load(open(sys.argv[1]))
@@ -308,7 +332,7 @@ rs = d["results"]
 for r in rs:
     print("props:", r["status"], r["description"])
 bad = [r for r in rs if r["status"] != "PBTPassed"]
-sys.exit(1 if bad or len(rs) < 6 or d["failed"] else 0)' work/pngprops.json
+sys.exit(1 if bad or len(rs) < 12 or d["failed"] else 0)' work/pngprops.json
         ;;
     esac
     ;;

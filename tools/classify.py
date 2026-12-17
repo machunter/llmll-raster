@@ -60,6 +60,8 @@ LEVELS = {
     # reconstruction (L1), the filter (L2).
     "pngf": "L0",
     "pngunf": "L1", "at-pngf": "L1", "at-avgk": "L1", "at-avg": "L1", "at-paeth": "L1",
+    # PNG-FILTER-2: the type-4 generator pngfilt.filter tabulates.
+    "at-paethr": "L1",
     "pngfilt": "L2",
 }
 TIMEOUT_S = 600
