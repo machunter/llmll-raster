@@ -47,3 +47,5 @@ Written by `tools/holes.py report` from `fills/hole-log.jsonl`. One row per node
 | at-avgk | avg-k | 0 | - | 1 | PatchSuccess | g04 | avg-k-r1 | none | PatchSuccess |
 | at-avg | avg-at | 0 | - | 1 | PatchSuccess | g05 | avg-at-r1 | none | PatchSuccess |
 | at-paeth | paeth-at | 0 | - | 5 | PatchVerifyUnavailable, PatchVerifyUnavailable, PatchVerifyUnavailable, PatchVerifyUnavailable, VerifyFailed, PatchSuccess | k01, k01r2 | paeth-at-r1, paeth-at-r2, paeth-at-r3 | none | PatchSuccess |
+| at-paethr | paethr-at | 0 | - | 1 | PatchSuccess | lead | paethr-at-r1 | none | PatchSuccess |
+| pngfilt | filter | 0 | - | 1 | PatchSuccess | lead | filter-r1 | none | PatchSuccess |
