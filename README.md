@@ -54,8 +54,8 @@ and D). An 8-bit raster is four arguments, `buf: bytes`, `w`, `h` and `c`
 functions `covered`: verified, with a post that fixes the result exactly.
 
 Status: the PNM release (IMAGE-LIB-1), the Y4M modules (IMAGE-LIB-2) and the
-PNG row filters (PNG-FILTER-1, and Paeth in PNG-FILTER-2). 40 of the 117
-classified functions are covered; the rest are shape-verified, exempt (F1) or
+PNG row filters (PNG-FILTER-1, and Paeth and whole-image filtering in
+PNG-FILTER-2). 40 of the 119 classified functions are covered; the rest are shape-verified, exempt (F1) or
 shell. The modules:
 
 | Level | Module | Contents |
@@ -73,16 +73,18 @@ shell. The modules:
 | L1 | `at-avgk.llmll` | `avg-k`, the Average filter where both neighbours are in the image. Covered. |
 | L1 | `at-avg.llmll` | `avg-at`, the Average filter generator; calls `avg-k`. Covered. |
 | L1 | `at-paeth.llmll` | `paeth-at`, the Paeth filter generator (type 4). Covered; verifies only with raised solver limits (`solver-limits.txt`). |
+| L1 | `at-paethr.llmll` | `paethr-at`: `paeth-at`'s body with a byte-range post, the type-4 generator `filter` tabulates. Shape-verified (exempt, see below). |
 | L1 | `pngunf.llmll` | `unfilter`: reconstruction of a filtered stream, every filter type, row by row (split by the hole workflow into `unf-lines` and `unf-row`, whose posts fix every byte of types 0 to 2). No bytes when a type byte is above 4. Shape-verified (F1). |
 | L1 | `pnmhdr.llmll` | Byte-level PNM header scans. Kernels `is-digit`, `is-ws`, `acc-digit` (exact posts); scan drivers `skip-ws`, `num-end` (the 9-digit cap), `num-val` (shape-verified, F1). |
 | L2 | `ops.llmll` | Whole-image operations, each one `bytes-tabulate` over an `at` generator: `invert`, `threshold`, `grayscale`, `hflip`, `vflip`, `crop`, `resize`. Shape-verified: each post states the length only. |
+| L2 | `pngfilt.llmll` | `filter`: the PNG filtered stream of a raster, one filter type (0 to 4) on every row, one `bytes-tabulate` over that type's generator. Shape-verified (the length; outside the covered target, as `ops`). |
 | L2 | `pnm.llmll` | The PNM codec, P5 and P6 at maxval 255: `pnm-c`, `pnm-w`, `pnm-h`, `pnm-maxval`, `header-end` (every check, the size check first), `payload` (a slice), `encode`. Each fault is a negative sentinel. Shape-verified (F1). |
 | L2 | `y4m.llmll` | The Y4M codec, 4:2:0 at 8 bits, `FRAME` markers without parameters: `y4m-w`, `y4m-h`, `y4m-fn`, `y4m-fd`, `header-end` (every check, the frame-size cap and the whole-frames check included, before it returns an offset), `frame-count`, `frame-start`, `frame` and `luma` (slices), `encode`. Each fault is a negative sentinel. Shape-verified (F1), except the two split functions `hdr-byte` and `size-code`, whose posts are exact (covered). |
 | shell | `main.llmll` | The `image` command line, `def-shell` only: read, decode, apply one `ops` function, encode, write. |
 | shell | `video.llmll` | The `video` command line, `def-shell` only: read a Y4M stream and write one frame or its Y plane, or encode raw 4:2:0 frames as Y4M. |
 | test | `props.llmll` | `check`/`for-all` properties of `ops` (for example, `hflip` twice is the identity), run by `llmll test`. |
 | test | `y4mprops.llmll` | Round-trip properties of `y4m` (encode, then decode), run by `llmll test`. |
-| test | `pngprops.llmll` | Round trips of the PNG filter generators (types 0 to 4) through `unfilter`, run by `llmll test`. |
+| test | `pngprops.llmll` | Round trips of the PNG filter generators and of `pngfilt.filter` (types 0 to 4) through `unfilter`, and `filter` against the tabulate of each type's exact generator, run by `llmll test`. |
 
 `main` and `video` are two programs because a build's top-level names share
 one scope (LLMLL.md §8.5), and the PNM and Y4M codecs both define `is-digit`,
@@ -98,9 +100,16 @@ modules take `w`, and `bpp = c`. The Paeth generator `paeth-at` does not
 verify within the default solver limits with any body: the cost is its
 post's. It verifies in about 190 s at a 3.05 GB peak, so `solver-limits.txt`
 gives `at-paeth` 6144 MB and 900 s, as it gives `at-resize` 4096 MB, and
-`tools/holes.py` passes those limits to every patch of the module. The
-whole-image `filter` (`pngfilt`) has a contract and a holed skeleton only
-(see ROADMAP.md).
+`tools/holes.py` passes those limits to every patch of the module.
+The whole-image `pngfilt.filter` tabulates the generator of its filter type.
+`bytes-tabulate` makes its caller prove that the generator's post gives a
+byte, and llmll states that obligation with the generator's whole post:
+over `paeth-at` it gave no verdict in 900 s. So type 4 tabulates
+`at-paethr.paethr-at`, `paeth-at`'s pre and body, word for word, with a
+byte-range post (about 1 s; `filter` about 6 s). Its exact statement is
+`paeth-at`'s: a test checks that the bodies are the same, `pngprops` checks
+`filter` against `paeth-at`, and `tools/pngff.py filt` checks its rows
+against ffmpeg's.
 `unfilter`'s run time grows with the square of the raster's size, so it suits
 small images only for now.
 
@@ -161,7 +170,9 @@ The tools, each runnable alone:
 - `python3 -I tools/pngff.py ...` checks PNG against ffmpeg: it makes 18 PNG
   files with ffmpeg (each `-pred` mode, gray and rgb24, odd sizes), inflates
   their IDAT data with `zlib` and compares the reconstruction, by `pngref`
-  (`refcheck`) or by `pngunf.unfilter` (`run`), with ffmpeg's raw decode.
+  (`refcheck`) or by `pngunf.unfilter` (`run`), with ffmpeg's raw decode;
+  `filt` compares each filtered row with the same row of `pngfilt.filter`
+  of the raw bytes with that row's type.
 - `python3 -I tools/holes.py ...` drives the hole workflow (below).
 
 ## The hole workflow (Y4M, PNG)
@@ -196,7 +207,9 @@ mutant test caught; the accepted split (`unf-lines`, `unf-row`) verifies in
 about 21 s with every byte of types 0 to 2 fixed. `at-paeth.paeth-at` stopped
 at the solver's memory limit in all four tries at the default limits; in
 PNG-FILTER-2 the last of them, tried again in a third sandbox with the
-module's raised limits, verified (186 s).
+module's raised limits, verified (186 s). `at-paethr` (a copy of that body)
+and `pngfilt.filter` were filled by the lead, not a subagent, each on the
+first attempt; their saved briefs say so.
 
 ## The command line
 

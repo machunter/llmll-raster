@@ -2,18 +2,6 @@
 
 ## Next
 
-### PNG-FILTER-2: whole-image filtering
-
-`pngfilt.filter` has a contract in `CONTRACTS.md` and a holed skeleton, but
-no fill. While PNG-FILTER-1 was planned, a `filter` that tabulates over
-`paeth-at` gave no verdict in 900 s (417 to 545 MB): a time cost, not a
-memory one. Next: fill `filter` through the hole workflow, with a
-`solver-limits.txt` line only if it needs one (a user decision, cell L11),
-and add the `filter` round trip for all five types. The llmll rows are
-`IMAGE-SOLVER-MEM-1` and its tabulate row.
-
-The Paeth half is done (see Done, PNG-FILTER-2: Paeth).
-
 ### Reconstruction in linear time
 
 `pngunf.unfilter` writes each byte with a functional `bytes-set`, a copy of
@@ -39,6 +27,33 @@ build's top-level names in one scope (see the table below, MOD-3). When that
 lands, merge them into one `image` program.
 
 ## Done
+
+### PNG-FILTER-2: whole-image filtering
+
+`pngfilt.filter` is filled and shape-verified (its post is the length, as
+`ops`): one `bytes-tabulate` over the generator of the filter type.
+
+- Over `at-paeth.paeth-at`, `filter` gives no verdict: 900 s at about
+  440 MB for the type-4 branch alone, while types 0 to 3 verify in 6 s.
+  `bytes-tabulate`'s obligation T3 (the generator's post implies a byte) is
+  stated with the generator's whole post, one 640 KB formula for
+  `paeth-at`, and stating the range first in that post does not help.
+- So type 4 tabulates `at-paethr.paethr-at`: `paeth-at`'s pre and body,
+  word for word, with the post `0 <= result <= 255` (user decision
+  2026-12-17). It verifies in about 1 s, `filter` in about 6 s, at the
+  default limits. `tools/ratchet.py` exempts it by name, and puts `pngfilt`
+  outside the target with `ops`.
+- What `paethr-at` computes is stated by `paeth-at`'s post and tied to it by
+  tests, not by proof: cell W1 checks that the two bodies are the same,
+  `pngprops` checks `filter` against the tabulate of each type's exact
+  generator (and its round trip through `unfilter`, every type), and
+  `tools/pngff.py filt` checks every row of ffmpeg's 18 PNG files against
+  `filter` with that row's type (32 checks, types 0 to 4).
+- Both holes were filled by the lead, not a subagent, each on the first
+  attempt.
+
+40 of 119 functions are covered (the two new ones are shape-verified); the
+mutant rate is unchanged (neither is in the covered target).
 
 ### PNG-FILTER-2: Paeth
 
@@ -118,5 +133,5 @@ Each one unblocks something here.
 |---|---|---|
 | `BLUR-PRODUCT-LIMIT-1` | `blur-at` falls back: the product check refuses its nine-read contract. | Make `blur-at` covered, then write `ops.blur`. |
 | `TABULATE-RESULT-LEN-1` | A one-byte-short `bytes-tabulate` under a length post falls back instead of being refuted (fail-safe). | Tighten test cell L16 to expect `refuted`. |
-| `IMAGE-SOLVER-MEM-1` | `at-resize` needs `--solver-mem-mb 4096` (`solver-limits.txt`); refuting the L9 `crop-at` mutant needs the same. `at-paeth.paeth-at` does not verify within the default limits (PNG-FILTER-2). | Drop the raised limits from `solver-limits.txt` and L9; fill `paeth-at`. |
+| `IMAGE-SOLVER-MEM-1` | `at-resize` needs `--solver-mem-mb 4096` (`solver-limits.txt`); refuting the L9 `crop-at` mutant needs the same. `at-paeth.paeth-at` does not verify within the default limits (PNG-FILTER-2), and `bytes-tabulate` over it gives no verdict in 900 s. | Drop the raised limits from `solver-limits.txt` and L9; tabulate `paeth-at` in `pngfilt.filter` and remove `at-paethr`. |
 | `MOD-3` | A build's top-level names share one scope, so `main` cannot import both codecs (six shared names). | Merge `video` into `image`. |
