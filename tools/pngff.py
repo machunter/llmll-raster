@@ -23,9 +23,14 @@
                                              that type equal to ffmpeg's;
                                              --expect-wrong ID changes one
                                              byte of case ID's first row
-    python3 -I tools/pngff.py cost SRC       the cost of pngunf.unfilter: one
-                                             timed one-check module per COST
-                                             case (rgb24, -pred paeth), 1800 s
+    python3 -I tools/pngff.py cost SRC       the cost of pngunf.unfilter as
+                                             built: `llmll build --emit-only`
+                                             of SRC's pngunf, a timing program
+                                             over its Lib built with stack, and
+                                             one timed call per COST case
+                                             (rgb24, -pred paeth, up to
+                                             1280x960), its result compared
+                                             with ffmpeg's raw bytes; 1800 s
                                              at most each; a measurement, not
                                              a gate
 
@@ -41,6 +46,11 @@ one above, so `filt` compares each row with the same row of `pngfilt.filter`
 of the raw bytes with that row's type. Exit 0 when every case is the same, 1 when one differs, 2 without
 ffmpeg or on a usage error. The llmll binary comes from LLMLL_BIN, else
 LLMLL, else `llmll` on PATH.
+
+`cost` times the built code, not `llmll test` (PNG-RECON-1). `llmll test`
+runs a check in llmll's evaluator, once per generated sample, so its time
+is the evaluator's: before PNG-RECON-1 it put the 64x48 case over 1800 s,
+where the built code of the same unfilter takes 8 ms.
 """
 
 from __future__ import annotations
@@ -64,8 +74,10 @@ CASES = [(13, 7, f, p) for f in ("gray", "rgb24") for p in ("none", "sub", "up",
 # rows (the first row, and every row of `mixed`), so this is not a table of
 # the exact row-type sets: those depend on the ffmpeg version.
 OWN = {"none": 0, "sub": 1, "up": 2, "avg": 3, "paeth": 4}
-# The cost cases (PNG-FILTER-1 step 3): rgb24, -pred paeth, growing sizes.
-COST = [(w, h, "rgb24", "paeth") for (w, h) in ((1, 1), (13, 7), (32, 24), (64, 48))]
+# The cost cases (PNG-FILTER-1 step 3; PNG-RECON-1 adds the larger ones):
+# rgb24, -pred paeth, growing sizes.
+COST = [(w, h, "rgb24", "paeth") for (w, h) in
+        ((1, 1), (13, 7), (32, 24), (64, 48), (320, 240), (640, 480), (1280, 960))]
 COST_TIMEOUT_S = 1800
 SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
@@ -289,24 +301,88 @@ def run(src: Path, out: Path, expect_wrong: str | None = None) -> int:
     return 0 if rows and same == len(rows) else 1
 
 
+# PNG-RECON-1: the timing program of `cost`. It reads the filtered stream
+# and the expected raw bytes, times one call of the generated unfilter, and
+# prints `<seconds> same|DIFFERS`.
+BENCH_HS = """import qualified Data.ByteString as BS
+import Lib (unfilter)
+import System.Environment (getArgs)
+import Data.Time.Clock (getCurrentTime, diffUTCTime)
+
+main :: IO ()
+main = do
+  [fin, fraw, s, h, c] <- getArgs
+  f <- BS.readFile fin
+  raw <- BS.readFile fraw
+  BS.length f `seq` BS.length raw `seq` return ()
+  t0 <- getCurrentTime
+  let r = unfilter f (read s) (read h) (read c)
+  BS.length r `seq` return ()
+  t1 <- getCurrentTime
+  putStrLn (show (realToFrac (diffUTCTime t1 t0) :: Double) ++ (if r == raw then " same" else " DIFFERS"))
+"""
+
+
+def _bench(d: Path) -> Path:
+    """The timing program over SRC's pngunf, built in D/hs; ValueError naming
+    the step that failed."""
+    for m in ("pngf", "pngunf"):
+        if not (d / f"{m}.llmll.verified.json").exists():
+            p = subprocess.run([_llmll(), "verify", f"{m}.llmll"], cwd=d, capture_output=True, text=True)
+            if p.returncode != 0:
+                raise ValueError(f"llmll verify {m}.llmll: exit {p.returncode}: {(p.stdout + p.stderr)[-1500:]}")
+    hs = d / "hs"
+    p = subprocess.run([_llmll(), "build", "pngunf.llmll", "-o", str(hs), "--emit-only"], cwd=d,
+                       capture_output=True, text=True)
+    if p.returncode != 0:
+        raise ValueError(f"llmll build --emit-only: exit {p.returncode}: {(p.stdout + p.stderr)[-1500:]}")
+    pkg = next(ln.split(":", 1)[1].strip() for ln in (hs / "package.yaml").read_text().splitlines()
+               if ln.startswith("name:"))
+    (hs / "bench").mkdir()
+    (hs / "bench" / "Main.hs").write_text(BENCH_HS)
+    with open(hs / "package.yaml", "a") as f:
+        f.write(f"\nexecutables:\n  bench:\n    main: Main.hs\n    source-dirs: bench\n"
+                f"    dependencies: [{pkg}, bytestring, time]\n")
+    p = subprocess.run(["stack", "build"], cwd=hs, capture_output=True, text=True)
+    if p.returncode != 0:
+        raise ValueError(f"stack build: exit {p.returncode}: {(p.stdout + p.stderr)[-1500:]}")
+    root = subprocess.run(["stack", "path", "--local-install-root"], cwd=hs, capture_output=True,
+                          text=True, check=True).stdout.strip()
+    return Path(root) / "bin" / "bench"
+
+
 def cost(src: Path) -> int:
-    """One timed one-check module per COST case; prints `pngff: cost <id>
-    <filtered bytes> <seconds>|timeout`. Exit 1 when a check that finished
-    did not pass."""
+    """One timed call of the built pngunf.unfilter per COST case; prints
+    `pngff: cost <id> <filtered bytes> <seconds>|timeout (same|DIFFERS)`.
+    Exit 1 when a call that finished gave other bytes than ffmpeg's, 2 when
+    the timing program cannot be built (no stack on PATH, a failed build)."""
+    if shutil.which("stack") is None:
+        print("pngff: no stack on PATH: cost builds the generated Haskell", file=sys.stderr)
+        return 2
     bad = 0
     with tempfile.TemporaryDirectory(prefix="pngff-cost-") as tmp:
         d = Path(tmp)
         rows = make(d / "png", COST)
         _copy_src(Path(src), d)
+        try:
+            bench = _bench(d)
+        except (ValueError, subprocess.CalledProcessError) as e:
+            print(f"pngff: cost: {e}", file=sys.stderr)
+            return 2
         for r in rows:
-            t0 = time.monotonic()
+            fin, fraw = d / f"{r['id']}.filt", d / f"{r['id']}.raw"
+            fin.write_bytes(bytes(r["filtered"]))
+            fraw.write_bytes(bytes(r["raw"]))
             try:
-                st = _test(d, [r], timeout=COST_TIMEOUT_S)[0]
-                secs = f"{time.monotonic() - t0:.1f}"
+                p = subprocess.run([str(bench), str(fin), str(fraw), str(r["s"]), str(r["h"]), str(r["c"])],
+                                   capture_output=True, text=True, timeout=COST_TIMEOUT_S)
+                out = p.stdout.split()
+                secs, st = (f"{float(out[0]):.3f}", out[1]) if p.returncode == 0 and len(out) == 2 \
+                    else ("error", f"exit {p.returncode}: {p.stderr.strip()[-300:]}")
             except subprocess.TimeoutExpired:
-                st, secs = "timeout", "timeout"
-            bad += st not in ("PBTPassed", "timeout")
-            print(f"pngff: cost {r['id']} {len(r['filtered'])} {secs} ({st})")
+                secs, st = "timeout", "timeout"
+            bad += st not in ("same", "timeout")
+            print(f"pngff: cost {r['id']} {len(r['filtered'])} {secs} ({st})", flush=True)
     return 1 if bad else 0
 
 
