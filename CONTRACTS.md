@@ -590,6 +590,16 @@ Level L1 (PNG-FILTER-1). The per-index generator of filter type 4, Paeth, as `at
 - sig: `[buf: bytes s: int h: int c: int i: int] -> int`
 - does: Byte `i` of the filtered stream of the raster `buf`: `h` rows of `1 + s` bytes, each a filter type byte, then the row filtered with that type. With `r = s + 1`: the type byte when `i mod r = 0`; else `x`, the raw byte at `i - i / r - 1`, minus the predictor modulo 256. Off the image's edge `a`, `b`, `c` are 0 (`bpp = c`). Type 4, Paeth. On the first row `b = c = 0` and the predictor is `a`; in the first `c` bytes of a row `a = c = 0` and it is `b`; elsewhere it is `pngf.paeth-v a b c`. Its own module: its post is the largest of the item.
 
+## at-paethr
+
+Level L1 (PNG-FILTER-2). The generator `pngfilt.filter` tabulates for filter type 4. `bytes-tabulate` makes its caller prove that the generator's `post` gives a byte (obligation T3, LLMLL.md, `BYTES-TABULATE-1`), and llmll states T3 with the generator's whole `post`: over `at-paeth.paeth-at` (exact, the largest post of the library) `pngfilt.filter` gave no verdict in 900 s (user decision 2026-12-17). So `paethr-at` has `paeth-at`'s `pre` and body, word for word, and states the byte range only. Built through the hole workflow (`holed/at-paethr.llmll`, `fills/at-paethr.sexp`); its body is the body of `fills/at-paeth.sexp` (a test checks this), so the exact statement of what it computes is `paeth-at`'s post, carried by that identity and tested (pngprops, pngff), not proved. Shape-verified (outside the covered target).
+
+### paethr-at
+- pre: `(and (and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* s h) 268435456) (= (bytes-length buf) (* s h)))))) (and (>= i 0) (< i (* h (+ s 1)))))`
+- post: `(and (>= result 0) (<= result 255))`
+- sig: `[buf: bytes s: int h: int c: int i: int] -> int`
+- does: The same byte as `at-paeth.paeth-at` with the same arguments: byte `i` of the raster's filtered stream with filter type 4, Paeth. Its post states that the value is a byte, which is what `bytes-tabulate` asks of a generator.
+
 ## pngfilt
 
 Level L2 (PNG-FILTER-1). Whole-image filtering. Built through the hole workflow (`holed/pngfilt.llmll`, `fills/pngfilt.sexp`). `filter` is one `bytes-tabulate` over a generator, like `ops`, and states the length only (shape-verified, outside the covered target). It takes `s`, the bytes of one row (`w c`), as the generators do.
@@ -598,4 +608,4 @@ Level L2 (PNG-FILTER-1). Whole-image filtering. Built through the hole workflow 
 - pre: `(and (and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* s h) 268435456) (= (bytes-length buf) (* s h)))))) (and (>= ft 0) (<= ft 4)))`
 - post: `(= (bytes-length result) (* h (+ s 1)))`
 - sig: `[buf: bytes s: int h: int c: int ft: int] -> bytes`
-- does: The filtered stream of the raster with filter type `ft` on every row: one `bytes-tabulate` of length `h (s + 1)` over the generator of `ft` (`at-pngf.none-at`, `at-pngf.sub-at`, `at-pngf.up-at`, `at-avg.avg-at`, `at-paeth.paeth-at`), with the arguments `buf s h c`.
+- does: The filtered stream of the raster with filter type `ft` on every row: one `bytes-tabulate` of length `h (s + 1)` over the generator of `ft` (`at-pngf.none-at`, `at-pngf.sub-at`, `at-pngf.up-at`, `at-avg.avg-at`, `at-paethr.paethr-at`), with the arguments `buf s h c`. Type 4 tabulates `at-paethr.paethr-at`, not `at-paeth.paeth-at` (see section at-paethr).

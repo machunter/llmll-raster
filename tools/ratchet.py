@@ -43,7 +43,12 @@ read from `fills/<module>.sexp` of the source directory) takes its parent's
 exemption: the split part of an F1 driver is F1 too. `ops` is outside the
 target and `main` is the shell; `video` (IMAGE-LIB-2) is the
 second shell, the Y4M commands, apart from `main` because a build's top-level
-names share one scope (LLMLL.md 8.5). A new function of `pnm`, `y4m` or `pngunf` is exempt; a new
+names share one scope (LLMLL.md 8.5). PNG-FILTER-2 puts `pngfilt` (the whole-image
+filter, L2, shape-verified by design as `ops`) outside the target, and exempts
+`at-paethr.paethr-at` (user decision 2026-12-17): the generator `pngfilt.filter`
+tabulates for filter type 4, with `at-paeth.paeth-at`'s body and a byte-range post,
+since `bytes-tabulate` over the exact `paeth-at` gave no verdict in 900 s; its
+exact statement is `paeth-at`'s, which stays covered. A new function of `pnm`, `y4m` or `pngunf` is exempt; a new
 function anywhere else outside `ops` must be covered, or listed here by a
 reviewed edit.
 
@@ -75,15 +80,20 @@ HERE = Path(__file__).resolve().parent.parent
 # trip of the PNG filter generators through unfilter.
 NOT_LIBRARY = {"props", "y4mprops", "pngprops"}
 # Outside the covered target: ops (L2, shape-verified by design), main (shell)
-# and, IMAGE-LIB-2, video (the second shell, the Y4M commands).
-OUTSIDE = {"ops", "main", "video"}
+# and, IMAGE-LIB-2, video (the second shell, the Y4M commands); PNG-FILTER-2,
+# pngfilt (the whole-image filter, L2, shape-verified by design as ops).
+OUTSIDE = {"ops", "main", "video", "pngfilt"}
 # F1 and the 2026-11-30 amendment: exempt from the covered target.
 # PNG-FILTER-1: pngunf (the PNG reconstruction), a decoder too.
 F1_MODULES = {"pnm", "y4m", "pngunf"}
 F1_FUNCTIONS = {"pnmhdr.skip-ws", "pnmhdr.num-end", "pnmhdr.num-val", "at-blur.blur-at",
                 # IMAGE-LIB-2: the y4m-hdr scan drivers (F1 reasoning).
                 "y4m-hdr.find-lf", "y4m-hdr.magic-ok", "y4m-hdr.marker-ok", "y4m-hdr.find-param",
-                "y4m-hdr.num-end", "y4m-hdr.num-val", "y4m-hdr.field"}
+                "y4m-hdr.num-end", "y4m-hdr.num-val", "y4m-hdr.field",
+                # PNG-FILTER-2 (user decision 2026-12-17): paeth-at's body with a
+                # byte-range post, the generator pngfilt.filter tabulates (not F1:
+                # the cost of bytes-tabulate's obligation T3 over paeth-at's post).
+                "at-paethr.paethr-at"}
 
 
 def library_modules(src: Path) -> list[str]:

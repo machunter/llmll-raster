@@ -1,0 +1,10 @@
+;; PNG-FILTER-2, level L1. The skeleton of the hole workflow: every body
+;; is a typed hole, filled by tools/holes.py from fills/at-paethr.sexp.
+;; Contracts: CONTRACTS.md (normative).
+(module at-paethr
+  (import pngf)
+  (export paethr-at)
+  (def paethr-at [buf: bytes s: int h: int c: int i: int] -> int
+    (pre (and (and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* s h) 268435456) (= (bytes-length buf) (* s h)))))) (and (>= i 0) (< i (* h (+ s 1))))))
+    (post (and (>= result 0) (<= result 255)))
+    ?paethr-at-body))

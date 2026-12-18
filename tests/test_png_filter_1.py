@@ -1,12 +1,12 @@
 """PNG-FILTER-1: the PNG row filters, built through LLMLL's hole workflow.
 
-Step 1 cells: the contracts of the seven PNG modules (pngf, at-pngf, at-avgk,
-at-avg, pngunf, at-paeth, pngfilt), their holed skeletons, the reference that
+Step 1 cells: the contracts of the PNG modules (pngf, at-pngf, at-avgk,
+at-avg, pngunf, at-paeth, pngfilt; at-paethr since PNG-FILTER-2), their holed skeletons, the reference that
 the contracts are checked against, and that reference checked against
 ffmpeg's PNG files. Every generator, `unfilter` and `filter` take `s`, the
 bytes of one row (`w c`).
 
-* P1: CONTRACTS.md and the seven skeletons agree (`contracts.py --holed`).
+* P1: CONTRACTS.md and the eight skeletons agree (`contracts.py --holed`).
 * P2: every skeleton body is one typed hole of the declared type
   (`holes.py check`).
 * P3: every exact post holds on the Python reference (tools/pngref.py, the
@@ -27,7 +27,7 @@ bytes of one row (`w c`).
   in 0-4, `mixed` gives at least two, the union is 0-4; `idat` refuses
   interlace and bit depth 16, naming the field. No exact row-type set is
   asserted (it depends on the ffmpeg version).
-* P9: build.sh checks the seven skeletons (contracts and holes) before any
+* P9: build.sh checks the eight skeletons (contracts and holes) before any
   verify.
 * P10: a brief may not name the reference (`pngref` is FORBIDDEN), and the
   freshly rendered brief of every PNG skeleton hole holds the PNG rule, not
@@ -50,15 +50,15 @@ from test_image_lib_2_adversary import toy_done  # noqa: F401
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TOOLS = REPO_ROOT / "tools"
-MODULES = ["pngf", "at-pngf", "at-avgk", "at-avg", "pngunf", "at-paeth", "pngfilt"]
+MODULES = ["pngf", "at-pngf", "at-avgk", "at-avg", "pngunf", "at-paeth", "at-paethr", "pngfilt"]
 FUNCTIONS = {"pngf": ["paeth-v", "avg-v", "filt-v", "recon-v"], "at-pngf": ["none-at", "sub-at", "up-at"],
              "at-avgk": ["avg-k"], "at-avg": ["avg-at"], "pngunf": ["unfilter"], "at-paeth": ["paeth-at"],
-             "pngfilt": ["filter"]}
+             "at-paethr": ["paethr-at"], "pngfilt": ["filter"]}
 TIMEOUT_S = 300
 # `build.sh --stage png`: the L7 modules, at-paeth's verify (about 190 s, with
-# its solver-limits.txt time limit of 900 s) since PNG-FILTER-2, pngff and
-# pngprops.
-PNG_STAGE_TIMEOUT_S = 3 * TIMEOUT_S + 900
+# its solver-limits.txt time limit of 900 s) since PNG-FILTER-2, pngff (unfilter
+# and, since PNG-FILTER-2, filt) and pngprops.
+PNG_STAGE_TIMEOUT_S = 4 * TIMEOUT_S + 900
 
 sys.path.insert(0, str(TOOLS))
 import pngff  # noqa: E402
@@ -73,14 +73,14 @@ def _tool(name: str, *args: str) -> subprocess.CompletedProcess:
 def test_p1_contracts_match_the_skeletons():
     p = _tool("contracts.py", "--holed", *MODULES)
     assert p.returncode == 0, p.stdout + p.stderr
-    assert "12 functions in 7 modules match" in p.stdout
+    assert "13 functions in 8 modules match" in p.stdout
 
 
 def test_p2_every_body_is_one_typed_hole():
     p = _tool("holes.py", "check", *MODULES)
     assert p.returncode == 0, p.stdout + p.stderr
     for mod, n in (("pngf", 4), ("at-pngf", 3), ("at-avgk", 1), ("at-avg", 1), ("pngunf", 1),
-                   ("at-paeth", 1), ("pngfilt", 1)):
+                   ("at-paeth", 1), ("at-paethr", 1), ("pngfilt", 1)):
         assert f"holes: {mod}: {n} holes, one per function" in p.stdout
 
 
@@ -211,7 +211,7 @@ def test_p8_row_types_and_ihdr(ffmpeg_cases):
 
 @needs_solver
 def test_p9_build_sh_checks_the_png_skeletons_first(tmp_path):
-    """P9. With the pre of each of the seven PNG skeletons changed,
+    """P9. With the pre of each of the eight PNG skeletons changed,
     `build.sh --stage 2` stops before `verify: px` and names every function;
     with every PNG hole renamed, it stops at `holes.py check` and names
     every function."""
@@ -246,8 +246,8 @@ def test_p9_build_sh_checks_the_png_skeletons_first(tmp_path):
 @needs_solver
 def test_p10_a_brief_may_not_name_the_reference(toy_done, tmp_path):
     """P10. (i) A toy brief naming tools/pngref.py after the contract block
-    fails audit (e2) naming pngref. (ii) The brief of each of the 12 PNG
-    skeleton holes, rendered fresh with a checkout text that holds only its
+    fails audit (e2) naming pngref. (ii) The brief of each of the 13 PNG
+    skeleton holes (at-paethr's since PNG-FILTER-2), rendered fresh with a checkout text that holds only its
     hole pointer, holds the PNG rule and not the y4m one, and passes
     audit_brief."""
     t, _ = toy_done
@@ -268,7 +268,7 @@ def test_p10_a_brief_may_not_name_the_reference(toy_done, tmp_path):
             assert "No y4m-hdr function" not in brief, (m, fn)
             assert holes.audit_brief(REPO_ROOT, m, fn, brief) is None, (m, fn, holes.audit_brief(REPO_ROOT, m, fn, brief))
             n += 1
-    assert n == 12
+    assert n == 13
 
 
 # ---------------------------------------------------------------------------
@@ -827,12 +827,12 @@ def test_g3_generator_hole_logs_and_briefs(tmp_path):
 @pytest.fixture(scope="module")
 def gen_verified(tmp_path_factory):
     """pngf, pngunf, the three generator modules and (PNG-FILTER-2) at-paeth,
-    which pngprops imports, verified once, leaf first, in a scratch
+    at-paethr and pngfilt, which pngprops imports, verified once, leaf first, in a scratch
     directory, each with its solver-limits.txt options, with pngprops.llmll
     beside them."""
     d = tmp_path_factory.mktemp("gen") / "v"
     d.mkdir()
-    for m in ("pngf", "pngunf", *GEN_MODULES, "at-paeth"):
+    for m in ("pngf", "pngunf", *GEN_MODULES, "at-paeth", "at-paethr", "pngfilt"):
         shutil.copy(REPO_ROOT / f"{m}.llmll", d / f"{m}.llmll")
         lim = holes.solver_limits(REPO_ROOT, m)
         v = subprocess.run([*holes.llmll_cmd(), *lim, "verify", "--trust-report", f"{m}.llmll"], cwd=d,
@@ -961,6 +961,10 @@ def test_g6_each_generator_has_a_refuted_mutant(fn, gen_mutants):
 
 
 ROUND_TRIPS = [f"filter type {ft} by its generator, then unfilter, is the identity" for ft in range(5)]
+# PNG-FILTER-2: pngfilt.filter's round trip per type, and filter against the
+# tabulate of its type's exact generator.
+FILTER_TRIPS = [f"pngfilt.filter with type {ft}, then unfilter, is the identity" for ft in range(5)]
+FILTER_EQ = "pngfilt.filter equals the tabulate of its type's exact generator"
 
 
 def _props(d: Path) -> dict[str, str]:
@@ -978,25 +982,29 @@ def _props(d: Path) -> dict[str, str]:
 @needs_solver
 def test_g7_pngprops_pass(gen_verified):
     """G7. `llmll --json test pngprops.llmll`: the five generator round trips
-    (type 4 since PNG-FILTER-2) and 'a type byte above 4 gives no bytes', each PBTPassed."""
+    (type 4 since PNG-FILTER-2), the five round trips of pngfilt.filter and
+    filter against the exact generators (PNG-FILTER-2), and 'a type byte
+    above 4 gives no bytes', each PBTPassed."""
     st = _props(gen_verified)
-    assert set(st) == set(ROUND_TRIPS) | {"a type byte above 4 gives no bytes"}, st
+    assert set(st) == set(ROUND_TRIPS) | set(FILTER_TRIPS) | {FILTER_EQ, "a type byte above 4 gives no bytes"}, st
     assert all(v == "PBTPassed" for v in st.values()), st
 
 
 @needs_solver
 def test_g8_a_wrong_property_fails(gen_verified, tmp_path):
     """G8. pngprops with each round trip compared with (bytes-make (* s h) 0)
-    in place of buf: those five checks PBTFailed, the sixth passes."""
+    in place of buf: those ten checks PBTFailed (five of the generators,
+    five of pngfilt.filter), the other two pass."""
     d = tmp_path / "p"
     shutil.copytree(gen_verified, d)
     text = (d / "pngprops.llmll").read_text()
     old = "(bytes-to-list buf))"
-    assert text.count(old) == 5, text
+    assert text.count(old) == 10, text
     (d / "pngprops.llmll").write_text(text.replace(old, "(bytes-to-list (bytes-make (* s h) 0)))"))
     st = _props(d)
-    assert all(st[n] == "PBTFailed" for n in ROUND_TRIPS), st
+    assert all(st[n] == "PBTFailed" for n in ROUND_TRIPS + FILTER_TRIPS), st
     assert st["a type byte above 4 gives no bytes"] == "PBTPassed", st
+    assert st[FILTER_EQ] == "PBTPassed", st
 
 
 @needs_solver
