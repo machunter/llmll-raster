@@ -2,14 +2,6 @@
 
 ## Next
 
-### Reconstruction in linear time
-
-`pngunf.unfilter` writes each byte with a functional `bytes-set`, a copy of
-the buffer per byte, so its run time grows with the square of the raster's
-size. Measured on the first fill: 280 bytes in 2 s, 2328 bytes in 146 s, and
-a 64x48 rgb24 image (9264 bytes) over 1800 s (`tools/pngff.py cost`). Real
-images need reconstruction in one pass per row, and inflate before that.
-
 ### Y4M encode in linear time
 
 `y4m.frames-out` builds the output by recursion, one level per frame, each
@@ -27,6 +19,34 @@ build's top-level names in one scope (see the table below, MOD-3). When that
 lands, merge them into one `image` program.
 
 ## Done
+
+### PNG-RECON-1: reconstruction row by row
+
+`pngunf` is filled again (round `unfilter-r6`, by the lead, every node on the
+first patch). `unf-join` reconstructs each row with `unf-one` in a buffer of
+its own, from the filtered row and the row above, and joins the rows with
+`bytes-concat`; `unf-fit` gives no bytes unless the result is the whole
+raster. A byte write now copies one row, not the raster. `unf-one`'s post
+fixes every byte of types 0 to 2, as `unf-row`'s did (the store mutants of
+`tests/test_png_filter_1_adv4.py` are still refuted). It verifies in about
+11 s at the default limits; all four functions are shape-verified.
+
+- Built code, rgb24 Paeth (`tools/pngff.py cost`, which now times the code
+  `llmll build` generates):
+
+  | Image | Filtered bytes | Before | After |
+  |---|---|---|---|
+  | 64x48 | 9,264 | 0.008 s | 0.004 s |
+  | 320x240 | 230,640 | 1.5 s | 0.09 s |
+  | 640x480 | 922,080 | 23 s | 0.39 s |
+  | 1280x960 | 3,687,360 | 411 s | 1.9 s |
+
+- The earlier entry's numbers (64x48 over 1800 s) came from `llmll test`,
+  which runs a check in llmll's evaluator once per sample, not from built
+  code. `cost` used it until this change.
+- Not strictly linear: a row is still built by one `bytes-set` per byte, and
+  the rows by one `bytes-concat` each. A list-built row would be linear, but
+  llmll 0.48.0 refuses `list-prepend` in a verified body (body-outside-fragment).
 
 ### PNG-FILTER-2: whole-image filtering
 
