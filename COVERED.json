@@ -11,7 +11,9 @@
     "(unfilter and its split functions unf-lines and unf-row, F1) as measured. pngfilt had no root module then.",
     "PNG-FILTER-2 (llmll 0.48.0, 2026-12-16): adds at-paeth.paeth-at (covered; verified with its solver-limits.txt line).",
     "PNG-FILTER-2 (llmll 0.48.0, 2026-12-17): adds at-paethr.paethr-at (paeth-at's body, a byte-range post; exempt by",
-    "tools/ratchet.py, user decision 2026-12-17) and pngfilt.filter (outside, as ops), both shape-verified, as measured."
+    "tools/ratchet.py, user decision 2026-12-17) and pngfilt.filter (outside, as ops), both shape-verified, as measured.",
+    "PNG-RECON-1 (llmll 0.48.0, 2026-12-18): pngunf refilled row by row (fills/pngunf.sexp, round unfilter-r6);",
+    "its split functions are now unf-fit, unf-join and unf-one, in place of unf-lines and unf-row, all shape-verified, as measured."
   ],
   "functions": {
     "at-avg.avg-at": "covered",
@@ -67,8 +69,9 @@
     "pngf.paeth-v": "covered",
     "pngf.recon-v": "covered",
     "pngfilt.filter": "shape-verified",
-    "pngunf.unf-lines": "shape-verified",
-    "pngunf.unf-row": "shape-verified",
+    "pngunf.unf-fit": "shape-verified",
+    "pngunf.unf-join": "shape-verified",
+    "pngunf.unf-one": "shape-verified",
     "pngunf.unfilter": "shape-verified",
     "pnm.encode": "shape-verified",
     "pnm.header-end": "shape-verified",

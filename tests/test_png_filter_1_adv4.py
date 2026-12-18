@@ -16,6 +16,12 @@ Retargeted after the unfilter-r5 refill: every byte of a row, byte 0
 included, is now stored by the one site `(bytes-set b2 (+ o i) v)` in
 unf-row, whose post is step 3's unf-row post. Each mutant zeroes the
 same byte as before at that site.
+
+Retargeted after the unfilter-r6 refill (PNG-RECON-1, reconstruction row by
+row): every byte of a row is stored by the one site `(bytes-set b2 i v)` in
+unf-one, which builds the row in a buffer of its own; its post is step 3's
+unf-row post at offset 0, with the byte above read from the row above
+(`prev`). Each mutant zeroes the same byte as before at that site.
 """
 
 from __future__ import annotations
@@ -37,9 +43,9 @@ needs_solver = pytest.mark.skipif(shutil.which("fixpoint") is None, reason="need
 
 # (name, the store in the current pngunf.llmll, the wrong store)
 STORE_MUTANTS = [
-    ("sub-byte-zeroed", "(bytes-set b2 (+ o i) v)", "(bytes-set b2 (+ o i) (if (= t 1) 0 v))"),
-    ("up-byte-zeroed", "(bytes-set b2 (+ o i) v)", "(bytes-set b2 (+ o i) (if (= t 2) 0 v))"),
-    ("row-byte0-zeroed", "(bytes-set b2 (+ o i) v)", "(bytes-set b2 (+ o i) (if (and (= i 0) (<= t 2)) 0 v))"),
+    ("sub-byte-zeroed", "(bytes-set b2 i v)", "(bytes-set b2 i (if (= t 1) 0 v))"),
+    ("up-byte-zeroed", "(bytes-set b2 i v)", "(bytes-set b2 i (if (= t 2) 0 v))"),
+    ("row-byte0-zeroed", "(bytes-set b2 i v)", "(bytes-set b2 i (if (and (= i 0) (<= t 2)) 0 v))"),
 ]
 
 
