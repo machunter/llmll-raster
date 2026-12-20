@@ -55,7 +55,7 @@ functions `covered`: verified, with a post that fixes the result exactly.
 
 Status: the PNM release (IMAGE-LIB-1), the Y4M modules (IMAGE-LIB-2) and the
 PNG row filters (PNG-FILTER-1, and Paeth and whole-image filtering in
-PNG-FILTER-2). 40 of the 119 classified functions are covered; the rest are shape-verified, exempt (F1) or
+PNG-FILTER-2). 40 of the 121 classified functions are covered; the rest are shape-verified, exempt (F1) or
 shell. The modules:
 
 | Level | Module | Contents |
@@ -74,7 +74,7 @@ shell. The modules:
 | L1 | `at-avg.llmll` | `avg-at`, the Average filter generator; calls `avg-k`. Covered. |
 | L1 | `at-paeth.llmll` | `paeth-at`, the Paeth filter generator (type 4). Covered; verifies only with raised solver limits (`solver-limits.txt`). |
 | L1 | `at-paethr.llmll` | `paethr-at`: `paeth-at`'s body with a byte-range post, the type-4 generator `filter` tabulates. Shape-verified (exempt, see below). |
-| L1 | `pngunf.llmll` | `unfilter`: reconstruction of a filtered stream, every filter type, row by row (split by the hole workflow into `unf-fit`, `unf-join` and `unf-one`; `unf-one` builds one row in a buffer of its own, and its post fixes every byte of types 0 to 2). No bytes when a type byte is above 4. Shape-verified (F1). |
+| L1 | `pngunf.llmll` | `unfilter`: reconstruction of a filtered stream, every filter type, row by row (split by the hole workflow into `unf-fit`, `unf-chain` and `unf-one`; `unf-one` builds one row in a buffer of its own, and its post fixes every byte of types 0 to 2). No bytes when a type byte is above 4. Shape-verified (F1). |
 | L1 | `pnmhdr.llmll` | Byte-level PNM header scans. Kernels `is-digit`, `is-ws`, `acc-digit` (exact posts); scan drivers `skip-ws`, `num-end` (the 9-digit cap), `num-val` (shape-verified, F1). |
 | L2 | `ops.llmll` | Whole-image operations, each one `bytes-tabulate` over an `at` generator: `invert`, `threshold`, `grayscale`, `hflip`, `vflip`, `crop`, `resize`. Shape-verified: each post states the length only. |
 | L2 | `pngfilt.llmll` | `filter`: the PNG filtered stream of a raster, one filter type (0 to 4) on every row, one `bytes-tabulate` over that type's generator. Shape-verified (the length; outside the covered target, as `ops`). |
@@ -163,7 +163,9 @@ The tools, each runnable alone:
 - `python3 -I tools/y4mff.py ...` checks Y4M against ffmpeg: it makes streams
   with ffmpeg's `testsrc` (odd sizes included), decodes them with ffmpeg and
   compares the planes byte for byte with `y4m` (`decode`) and with the built
-  `video` (`exe`). It holds no Y4M logic of its own. Header faults that
+  `video` (`exe`), and `cost` times the built `video`'s encode at 200, 800 and
+  3200 frames (`--linear` checks the growth, `--against DIR` compares the
+  bytes with another tree). It holds no Y4M logic of its own. Header faults that
   ffmpeg cannot judge (each sentinel, the digit cap) are a fixed table in
   `tests/test_image_lib_2.py`, each row citing its `CONTRACTS.md` clause.
 - `python3 -I tools/pngref.py contracts` is the Python reference of the PNG
@@ -208,7 +210,9 @@ and the refill that made it faster first weakened its split posts, which a
 mutant test caught; the accepted split (`unf-lines`, `unf-row`) verifies in
 about 21 s with every byte of types 0 to 2 fixed. PNG-RECON-1 filled it again
 (sandbox `unfilter-r6`, by the lead) row by row: `unf-fit`, `unf-join` and
-`unf-one`, with the same per-byte post on each row, verify in about 11 s. `at-paeth.paeth-at` stopped
+`unf-one`, with the same per-byte post on each row, verify in about 11 s.
+Y4M-ENCODE-1 renamed `unf-join` to `unf-chain` (sandbox `unfilter-r7`), with a
+`pre` that lets `verify` check the row wiring; it verifies in about 22 to 26 s. `at-paeth.paeth-at` stopped
 at the solver's memory limit in all four tries at the default limits; in
 PNG-FILTER-2 the last of them, tried again in a third sandbox with the
 module's raised limits, verified (186 s). `at-paethr` (a copy of that body)
@@ -240,7 +244,8 @@ without writing OUT.
 `y4m-frame` writes frame K (from 0) of the Y4M stream IN as raw 4:2:0 planes
 (Y, then U, then V), and `y4m-luma` writes its Y plane only. `y4m-encode`
 reads IN as whole W x H 4:2:0 frames and writes a Y4M stream at RN/RD frames
-per second. A stream fault (no `YUV4MPEG2 ` magic, a malformed header, a
+per second, in time linear in the number of frames (3200 frames of 320x240
+in about 0.5 s). A stream fault (no `YUV4MPEG2 ` magic, a malformed header, a
 number of ten or more digits, no W or H, a zero width or height, a bad or
 missing frame rate, a colour space other than 4:2:0, a frame above 2^28
 bytes, a payload that is not a whole number of frames, a frame marker with

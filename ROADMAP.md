@@ -2,15 +2,13 @@
 
 ## Next
 
-### Y4M encode in linear time
+### PNG reconstruction, the rest of the copying
 
-`y4m.frames-out` builds the output by recursion, one level per frame, each
-level concatenating its frame onto the rest, so encode time grows faster than
-the frame count. Measured with the built `video` on 320x240 frames: 200
-frames in 0.25 s, 800 frames in 2.8 s (four times the frames, eleven times
-the time). Fine for short clips. A long stream needs the frames written in
-one pass, for example the whole output as one `bytes-tabulate` over a
-per-index generator, as the `ops` functions are built.
+`pngunf` still builds a row with one `bytes-set` per byte, and `unf-chain`
+joins the rows one `bytes-concat` at a time. Y4M-ENCODE-1 measured the join's
+copying at about 3% of the time at 1280x960, so the per-byte row build is the
+larger part. A list-built row would be linear, but llmll 0.48.0 refuses
+`list-prepend` in a verified body (body-outside-fragment).
 
 ### One command line
 
@@ -20,10 +18,43 @@ lands, merge them into one `image` program.
 
 ## Done
 
+### Y4M-ENCODE-1: Y4M encode in linear time
+
+`y4m.frames-out` now calls a new split function, `frames-tree`, which joins
+the frames in a balanced tree instead of one frame onto the rest (round
+`frames-out-r2`, by the lead). The output is byte for byte the same.
+`tools/y4mff.py cost` times the built `video` and compares its output with
+ffmpeg and, with `--against`, with another tree:
+
+| Frames (320x240) | Before | After |
+|---|---|---|
+| 200 | 0.55 s | 0.05 s |
+| 800 | 2.13 s | 0.14 s |
+| 3200 | 38.9 s | 0.53 s |
+
+A single `bytes-tabulate` over the output also verifies, but was measured
+about five times slower than the old code at 800 frames, so it was not used.
+`cost --linear` (run by `tests/test_y4m_encode_linear_built.py`) fails when
+3200 frames take more than twice the proportional share of 800.
+
+The same item closed the two findings of an adversary attack on PNG-RECON-1:
+
+- `unfilter`'s Paeth tie order is now tested (`tests/test_paeth_tie_unfilter.py`,
+  `tests/test_paeth_near_tie_unfilter.py`). Before, two tie-order mutants of
+  `unf-one` verified and passed every test.
+- `unf-join` is now `unf-chain` (round `unfilter-r7`), whose `pre` ties the row
+  offset to the row number and the row above to the filtered stream. `verify`
+  again refutes a wrong row stride or a wrong row hand-off, which it did not
+  after PNG-RECON-1. The order of the rows and the first row's `prev` are
+  still caught by the tests only. `pngunf` now verifies in about 22 to 26 s,
+  up from about 12 s.
+
+40 of 121 functions are covered; the mutant rate is unchanged (308 of 309).
+
 ### PNG-RECON-1: reconstruction row by row
 
 `pngunf` is filled again (round `unfilter-r6`, by the lead, every node on the
-first patch). `unf-join` reconstructs each row with `unf-one` in a buffer of
+first patch). `unf-join` (now `unf-chain`, Y4M-ENCODE-1) reconstructs each row with `unf-one` in a buffer of
 its own, from the filtered row and the row above, and joins the rows with
 `bytes-concat`; `unf-fit` gives no bytes unless the result is the whole
 raster. A byte write now copies one row, not the raster. `unf-one`'s post
