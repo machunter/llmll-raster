@@ -1,0 +1,73 @@
+You fill one typed hole of the LLMLL module pngunf of the llmll-raster
+library: the hole ?unfilter-body, the body of unfilter. Your label is lead.
+
+The contract (normative; you may not change it):
+-- contract begin --
+## pngunf
+
+Level L1 (PNG-FILTER-1). Reconstruction: the inverse of the PNG row filters. Built through the hole workflow (`holed/pngunf.llmll`, `fills/pngunf.sexp`). It imports `pngf` only, never a generator, so it is filled before `at-paeth` and does not depend on it. `unfilter` is `def-shell` and shape-verified (F1); an agent may split it with `llmll refine`, and a split function takes its class rules. It takes `s`, the bytes of one row (`w c`).
+### unfilter
+- pre: `(and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* s h) 268435456) (= (bytes-length f) (* h (+ s 1)))))))`
+- post: `(or (= (bytes-length result) 0) (= (bytes-length result) (* s h)))`
+- sig: `[f: bytes s: int h: int c: int] -> bytes`
+- does: The raster reconstructed from the filtered stream `f` (PNG section 9): row by row, each byte `pngf.recon-v` of the filtered byte and the predictor of the row's type byte, where `a` and `c` are reconstructed bytes and 0 off the edge. No bytes when a type byte is above 4. `pngf.paeth-v`, `pngf.avg-v` and `pngf.recon-v` give the predictors and the bytes. Sequential (Sub, Average and Paeth read the reconstructed byte to the left), so not a `bytes-tabulate`; `def-shell` and shape-verified (F1).
+-- contract end --
+
+The checkout response for this hole (token, typing context, the contracts
+of the functions in scope):
+-- checkout begin --
+{"assumptions":null,"available_functions":[{"name":"unfilter","params":[{"name":"f","type":"bytes"},{"name":"s","type":"int"},{"name":"h","type":"int"},{"name":"c","type":"int"}],"post":"(or (= (bytes-length result) 0) (= (bytes-length result) (* s h)))","pre":"(and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* s h) 268435456) (= (bytes-length f) (* h (+ s 1)))))))","return_type":"bytes","returns":"bytes","status":"hole","tier":"asserted"},{"name":"pngf.avg-v","params":[{"name":"a","type":"int"},{"name":"b","type":"int"}],"post":"(and (= result (/ (+ a b) 2)) (and (>= result 0) (<= result 255)))","pre":"(and (and (>= a 0) (<= a 255)) (and (>= b 0) (<= b 255)))","return_type":"int","returns":"int","status":"imported","tier":"verified"},{"name":"pngf.filt-v","params":[{"name":"x","type":"int"},{"name":"p","type":"int"}],"post":"(and (= result (mod (+ (- x p) 256) 256)) (and (>= result 0) (<= result 255)))","pre":"(and (and (>= x 0) (<= x 255)) (and (>= p 0) (<= p 255)))","return_type":"int","returns":"int","status":"imported","tier":"verified"},{"name":"pngf.paeth-v","params":[{"name":"a","type":"int"},{"name":"b","type":"int"},{"name":"c","type":"int"}],"post":"(and (=> (and (<= (max (- b c) (- c b)) (max (- a c) (- c a))) (<= (max (- b c) (- c b)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b))))) (= result a)) (and (=> (and (not (and (<= (max (- b c) (- c b)) (max (- a c) (- c a))) (<= (max (- b c) (- c b)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b)))))) (<= (max (- a c) (- c a)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b))))) (= result b)) (=> (and (not (and (<= (max (- b c) (- c b)) (max (- a c) (- c a))) (<= (max (- b c) (- c b)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b)))))) (> (max (- a c) (- c a)) (max (- (+ a b) (* 2 c)) (- (* 2 c) (+ a b))))) (= result c))))","pre":"(and (and (>= a 0) (<= a 255)) (and (and (>= b 0) (<= b 255)) (and (>= c 0) (<= c 255))))","return_type":"int","returns":"int","status":"imported","tier":"verified"},{"name":"pngf.recon-v","params":[{"name":"f","type":"int"},{"name":"p","type":"int"}],"post":"(and (= result (mod (+ f p) 256)) (and (>= result 0) (<= result 255)))","pre":"(and (and (>= f 0) (<= f 255)) (and (>= p 0) (<= p 255)))","return_type":"int","returns":"int","status":"imported","tier":"verified"},{"name":"bytes-length","params":[{"name":"p0","type":"bytes[n]"}],"post":null,"pre":null,"return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bytes-get","params":[{"name":"p0","type":"bytes[n]"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p1 0) (< p1 (bytes-length p0)))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bytes-set","params":[{"name":"p0","type":"bytes[n]"},{"name":"p1","type":"int"},{"name":"p2","type":"int"}],"post":null,"pre":"(and (>= p1 0) (< p1 (bytes-length p0)) (>= p2 0) (<= p2 255))","return_type":"bytes[n]","returns":"bytes[n]","status":"builtin","tier":null},{"name":"bytes-zero","params":[],"post":null,"pre":null,"return_type":"bytes[n]","returns":"bytes[n]","status":"builtin","tier":null},{"name":"bit-and","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bit-or","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bit-xor","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bit-shl","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"bit-shr","params":[{"name":"p0","type":"int"},{"name":"p1","type":"int"}],"post":null,"pre":"(and (>= p0 0) (>= p1 0))","return_type":"int","returns":"int","status":"builtin","tier":null},{"name":"string-from-code","params":[{"name":"p0","type":"int"}],"post":null,"pre":"(and (and (>= p0 0) (<= p0 1114111)) (or (< p0 55296) (> p0 57343)))","return_type":"string","returns":"string","status":"builtin","tier":null}],"brief_version":"0.12.3","consumed_guarantees":null,"contract_pre":"(and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (<= (* s h) 268435456) (= (bytes-length f) (* h (+ s 1)))))))","expected_return_type":"bytes","hole_kind":"hole-named","in_scope":[{"name":"c","source":"param","type":"int"},{"name":"f","source":"param","type":"bytes"},{"name":"h","source":"param","type":"int"},{"name":"pngf.avg-v","source":"let-binding","type":"fn[2 args] -> int"},{"name":"pngf.filt-v","source":"let-binding","type":"fn[2 args] -> int"},{"name":"pngf.paeth-v","source":"let-binding","type":"fn[3 args] -> int"},{"name":"pngf.recon-v","source":"let-binding","type":"fn[2 args] -> int"},{"name":"s","source":"param","type":"int"},{"name":"unfilter","source":"let-binding","type":"fn[4 args] -> bytes"}],"obligation_id":null,"path_condition":null,"pointer":"/statements/2/body","postcondition_goal":"(or (= (bytes-length result) 0) (= (bytes-length result) (* s h)))","source_hash":"e5089ee61e117e08d15af163a356126dedac2846758b0e07f6734d9b7d082675","timestamp":"2026-12-20T11:16:03.148548Z","token":"1fafc67fac5dc32a28c13e734a6c36ce40b6fb08c8a4bdad46041a9d5bedad51","ttl":3600,"verified_hash":null}
+-- checkout end --
+
+Run every command from the directory $REPO (cd there first) with
+LLMLL_BIN=$LLMLL_BIN set. Your sandbox is work/swarm/pngunf/unfilter-r7, a path relative to $REPO.
+Write files only inside work/swarm/pngunf/unfilter-r7.
+
+To fill a hole: write one s-expression to work/swarm/pngunf/unfilter-r7/body-unfilter.sexp and run
+  python3 -I tools/holes.py try pngunf unfilter work/swarm/pngunf/unfilter-r7/body-unfilter.sexp work/swarm/pngunf/unfilter-r7 --agent lead
+Exit 0 (PatchSuccess) fills it. On exit 1, read the diagnostics in the
+result, change the body and try again.
+
+To split a hole whose body is too large to prove (def-shell holes only):
+write work/swarm/pngunf/unfilter-r7/refine-unfilter.sexp with the body first, then 1 to 3 new
+functions that the body calls, each as
+  (def-shell NAME [params] -> TYPE (pre ...) (post ...) ?NAME-body)
+with (decreases ...) before the hole when NAME calls itself. Run
+  python3 -I tools/holes.py refine pngunf unfilter work/swarm/pngunf/unfilter-r7/refine-unfilter.sexp work/swarm/pngunf/unfilter-r7 --agent lead
+then, for each new function, run
+  python3 -I tools/holes.py checkout pngunf NAME work/swarm/pngunf/unfilter-r7
+and fill its hole as above (use body-NAME.sexp). A new function's post
+must pin its result, as an equation or a biconditional: a post that a
+constant or identity body satisfies is rejected as vacuous. A new hole
+may be split once more; deeper splits are refused.
+  python3 -I tools/holes.py status work/swarm/pngunf/unfilter-r7
+lists the open holes; the task is done when it lists none.
+
+Limits: at most 5 tries per hole, and 15 try or refine runs in all.
+
+For the language, read only these line ranges:
+- $LLMLL_DOCS/LLMLL.md lines 509-598 (def, def-shell,
+  recursion, result), 1131-1274 (verification scope, body-faithful
+  verification), 1342-1387 (holes), 2464-2645 (hole delegation,
+  JSON-Patch, checkout), 3524-3577 (bytes operations)
+- $LLMLL_DOCS/docs/getting-started.md lines 714-835
+  (checkout, patch, refine)
+Besides these, read only work/swarm/pngunf/unfilter-r7/pngunf.llmll and the files you write.
+
+Rules:
+- The body must be proved, not assumed: try uses --require-proof.
+- A def body calls no function of its own module. A def-shell body may
+  call the functions the checkout response lists, its own new functions,
+  and itself; the skeleton's decreases clause is fixed.
+- Guard every bytes-get and bytes-slice with the bound its precondition
+  needs. A run-time guard that repeats what a callee's post states is
+  allowed.
+- Write no string literal with an escape sequence; write a LF byte as
+  (bytes-make 1 10). fn is a reserved word.
+- Do not read the Python reference, the tests or other fills: the contract above is the specification. The PNG modules take s, the bytes of one row, not a width.
+
+A failing case of this hole:
+No subagent: the lead fills this hole again with the same bodies; the pre of the function that joins the rows now ties the row offset to the row number, and the row above to the filtered stream, so that verify refutes a wrong stride or a wrong row hand-off.
+
+Report: the holes still open (none on success), the last verdict per
+hole, the number of runs, and every new function you added.

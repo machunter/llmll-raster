@@ -174,12 +174,23 @@
 ;; ?dec-zero9-body
 (bytes-zero)
 
-;; ?frames-out-body
+;; ?frames-out-body refine
 (if (>= pos (bytes-length buf))
   (bytes-make 0 0)
-  (let [(e (if (> (+ pos fs) (bytes-length buf)) (bytes-length buf) (+ pos fs)))]
-    (bytes-concat (bytes-concat (bytes-from-string "FRAME") (bytes-make 1 10))
-                  (bytes-concat (bytes-slice buf pos e) (frames-out buf fs e)))))
+  (let [(m (bytes-set (bytes-set (bytes-set (bytes-set (bytes-set (bytes-set (bytes-make 6 10) 0 70) 1 82) 2 65) 3 77) 4 69) 5 10))]
+    (frames-tree buf fs m pos (bytes-length buf) (+ 1 (/ (- (- (bytes-length buf) pos) 1) fs)))))
+;; spawn
+(def-shell frames-tree [buf: bytes fs: int m: bytes lo: int hi: int n: int] -> bytes
+  (pre (and (and (= (bytes-length m) 6) (and (= (bytes-get m 0) 70) (and (= (bytes-get m 1) 82) (and (= (bytes-get m 2) 65) (and (= (bytes-get m 3) 77) (and (= (bytes-get m 4) 69) (= (bytes-get m 5) 10))))))) (and (>= fs 1) (and (>= lo 0) (and (<= hi (bytes-length buf)) (and (>= n 1) (and (< (* (- n 1) fs) (- hi lo)) (<= (- hi lo) (* n fs)))))))))
+  (post (= (bytes-length result) (+ (- hi lo) (* 6 n))))
+  (decreases n)
+  ?frames-tree-body)
+;; ?frames-tree-body
+(if (<= n 1)
+  (bytes-concat m (bytes-slice buf lo hi))
+  (let [(k (/ n 2))]
+    (let [(mid (+ lo (* k fs)))]
+      (bytes-concat (frames-tree buf fs m lo mid k) (frames-tree buf fs m mid hi (- n k))))))
 
 ;; ?encode-body
 (bytes-concat
