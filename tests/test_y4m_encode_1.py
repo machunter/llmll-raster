@@ -4,6 +4,8 @@
   0 to 13 whole chunks, a short last chunk and a start past 0.
 * E2, E3: `tools/y4mff.py cost`: the linear-time test of the measured times,
   and the two byte comparisons of the built `video`.
+* E4: `llmll verify` does not prove pngunf or y4m with its rows or frames wired
+  together wrongly (the pre of unf-chain and of frames-tree).
 """
 from __future__ import annotations
 
@@ -92,3 +94,33 @@ def test_e3_cost_compares_the_bytes(tmp_path):
     bad = _cost(ROOT, "--against", str(tmp_path))
     assert bad.returncode == 1, bad.stdout + bad.stderr
     assert sum("against" in ln and "(DIFFERS)" in ln for ln in bad.stdout.splitlines()) == 2, bad.stdout
+
+
+# (id, module, the text in the module, the wrong text, what verify must say)
+WIRING = [
+    ("unf-chain-stride", "pngunf", "row (+ r 1) (+ fo (+ s 1))", "row (+ r 1) (+ fo s)",
+     "REFUTED (liquid-fixpoint): unf-chain"),
+    ("unf-chain-hand-off", "pngunf", "c row (+ r 1)", "c prev (+ r 1)", "REFUTED (liquid-fixpoint): unf-chain"),
+    ("unf-chain-start", "pngunf", "(bytes-make s 0) 0 1)", "(bytes-make s 0) 0 2)", "assumed, not proved: unfilter"),
+    ("frames-tree-mid", "y4m", "(+ lo (* k fs))", "(- (+ lo (* k fs)) 1)", "REFUTED (liquid-fixpoint): frames-tree"),
+    ("frames-tree-right", "y4m", "frames-tree buf fs m mid hi", "frames-tree buf fs m lo hi",
+     "REFUTED (liquid-fixpoint): frames-tree"),
+]
+
+
+@needs_solver
+@pytest.mark.parametrize("mod,old,new,says", [w[1:] for w in WIRING], ids=[w[0] for w in WIRING])
+def test_e4_verify_rejects_wrong_wiring(tmp_path, mod, old, new, says):
+    """E4. verify does not prove a module whose rows or frames are wired
+    together wrongly: the pre of unf-chain or of frames-tree fails."""
+    imp = {"pngunf": "pngf", "y4m": "y4m-hdr"}[mod]
+    shutil.copy(ROOT / f"{imp}.llmll", tmp_path)
+    v = subprocess.run([*holes.llmll_cmd(), "verify", f"{imp}.llmll"], cwd=tmp_path, capture_output=True,
+                       text=True, timeout=600)
+    assert v.returncode == 0, v.stdout + v.stderr
+    text = (ROOT / f"{mod}.llmll").read_text()
+    assert text.count(old) == 1, old
+    (tmp_path / f"{mod}.llmll").write_text(text.replace(old, new))
+    p = subprocess.run([*holes.llmll_cmd(), "verify", "--trust-report", f"{mod}.llmll"], cwd=tmp_path,
+                       capture_output=True, text=True, timeout=600)
+    assert says in p.stdout + p.stderr, (p.returncode, (p.stdout + p.stderr)[-1500:])

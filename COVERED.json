@@ -13,7 +13,8 @@
     "PNG-FILTER-2 (llmll 0.48.0, 2026-12-17): adds at-paethr.paethr-at (paeth-at's body, a byte-range post; exempt by",
     "tools/ratchet.py, user decision 2026-12-17) and pngfilt.filter (outside, as ops), both shape-verified, as measured.",
     "PNG-RECON-1 (llmll 0.48.0, 2026-12-18): pngunf refilled row by row (fills/pngunf.sexp, round unfilter-r6);",
-    "its split functions are now unf-fit, unf-join and unf-one, in place of unf-lines and unf-row, all shape-verified, as measured."
+    "its split functions are now unf-fit, unf-join and unf-one, in place of unf-lines and unf-row, all shape-verified, as measured.",
+    "Y4M-ENCODE-1 (llmll 0.48.0, 2026-12-20): pngunf.unf-join is now unf-chain (round unfilter-r7), and y4m.frames-tree is split from frames-out (round frames-out-r2); both shape-verified, as measured."
   ],
   "functions": {
     "at-avg.avg-at": "covered",
@@ -69,8 +70,8 @@
     "pngf.paeth-v": "covered",
     "pngf.recon-v": "covered",
     "pngfilt.filter": "shape-verified",
+    "pngunf.unf-chain": "shape-verified",
     "pngunf.unf-fit": "shape-verified",
-    "pngunf.unf-join": "shape-verified",
     "pngunf.unf-one": "shape-verified",
     "pngunf.unfilter": "shape-verified",
     "pnm.encode": "shape-verified",
@@ -128,6 +129,7 @@
     "y4m.frame-count": "shape-verified",
     "y4m.frame-start": "shape-verified",
     "y4m.frames-out": "shape-verified",
+    "y4m.frames-tree": "shape-verified",
     "y4m.hdr-byte": "covered",
     "y4m.header-end": "shape-verified",
     "y4m.luma": "shape-verified",

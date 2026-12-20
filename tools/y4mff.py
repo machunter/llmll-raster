@@ -275,6 +275,9 @@ def exe(cmd: str, work: Path) -> int:
 
 
 # Y4M-ENCODE-1: the stream of `cost` and the runs timed per frame count.
+# Measured 2026-12-20 with llmll 0.48.0, seconds at 200, 800 and 3200 frames:
+# 0.15, 2.03 and 31.70 with the frames joined one by one (03c1abf), and
+# 0.04, 0.11 and 0.45 with the balanced join of y4m.frames-tree.
 COST_W, COST_H, COST_FRAMES, COST_RUNS = 320, 240, (200, 800, 3200), 3
 LINEAR_MAX = 8.0  # per four times the frames: a linear encode gives about 4, a quadratic one 14 to 18
 

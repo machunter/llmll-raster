@@ -2,27 +2,27 @@
 ;; refine (tools/holes.py), in apply order. Replay: sh build.sh --refill.
 
 ;; ?unfilter-body refine
-(unf-fit (unf-join f s h c (bytes-make s 0) 0 1) s h)
+(unf-fit (unf-chain f s h c (bytes-make s 0) 0 1) s h)
 ;; spawn
 (def-shell unf-fit [out: bytes s: int h: int] -> bytes
   (post (and (or (= (bytes-length result) 0) (= (bytes-length result) (* s h))) (=> (= (bytes-length out) (* s h)) (= (bytes-length result) (* s h)))))
   ?unf-fit-body)
 ;; spawn
-(def-shell unf-join [f: bytes s: int h: int c: int prev: bytes r: int fo: int] -> bytes
-  (pre (and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (>= r 0) (and (<= r h) (and (>= fo 1) (= (bytes-length prev) s))))))))
+(def-shell unf-chain [f: bytes s: int h: int c: int prev: bytes r: int fo: int] -> bytes
+  (pre (and (>= s 1) (and (>= h 1) (and (or (= c 1) (= c 3)) (and (>= r 0) (and (<= r h) (and (>= fo 1) (and (= fo (+ 1 (* r (+ s 1)))) (and (= (bytes-length prev) s) (=> (and (>= r 1) (and (>= (- fo (+ s 2)) 0) (and (<= fo (bytes-length f)) (= (bytes-get f (- fo (+ s 2))) 0)))) (= (bytes-get prev (- s 1)) (bytes-get f (- fo 2)))))))))))))
   (post (and (=> (>= r h) (= (bytes-length result) 0)) (=> (and (< r h) (and (<= (+ fo s) (bytes-length f)) (<= (bytes-get f (- fo 1)) 4))) (>= (bytes-length result) s))))
   (decreases (- h r))
-  ?unf-join-body)
+  ?unf-chain-body)
 ;; ?unf-fit-body
 (if (= (bytes-length out) (* s h)) out (bytes-make 0 0))
-;; ?unf-join-body refine
+;; ?unf-chain-body refine
 (if (or (>= r h) (> (+ fo s) (bytes-length f)))
   (bytes-make 0 0)
   (let [(t (bytes-get f (- fo 1)))]
     (if (> t 4)
       (bytes-make 0 0)
       (let [(row (unf-one f s c prev (bytes-make s 0) t fo (- s 1)))]
-        (bytes-concat row (unf-join f s h c row (+ r 1) (+ fo (+ s 1))))))))
+        (bytes-concat row (unf-chain f s h c row (+ r 1) (+ fo (+ s 1))))))))
 ;; spawn
 (def-shell unf-one [f: bytes s: int c: int prev: bytes buf: bytes t: int fo: int i: int] -> bytes
   (pre (and (>= s 1) (and (or (= c 1) (= c 3)) (and (>= t 0) (and (<= t 4) (and (= (bytes-length buf) s) (and (= (bytes-length prev) s) (and (>= fo 0) (and (<= (+ fo s) (bytes-length f)) (and (>= i (- 0 1)) (< i s)))))))))))
