@@ -45,7 +45,10 @@ The same item closed the two findings of an adversary attack on PNG-RECON-1:
 - `unf-join` is now `unf-chain` (round `unfilter-r7`), whose `pre` ties the row
   offset to the row number and the row above to the filtered stream. `verify`
   again refutes a wrong row stride or a wrong row hand-off, which it did not
-  after PNG-RECON-1. The order of the rows and the first row's `prev` are
+  after PNG-RECON-1. That is with z3 4.15.4. CI's z3 4.8.12 cannot decide the
+  product in the `pre`, so there the wrong wiring falls back to "assumed, not
+  proved" instead: still not proved, and `tests/test_y4m_encode_1.py` E4
+  accepts either verdict. The order of the rows and the first row's `prev` are
   still caught by the tests only. `pngunf` now verifies in about 22 to 26 s,
   up from about 12 s.
 

@@ -96,15 +96,22 @@ def test_e3_cost_compares_the_bytes(tmp_path):
     assert sum("against" in ln and "(DIFFERS)" in ln for ln in bad.stdout.splitlines()) == 2, bad.stdout
 
 
-# (id, module, the text in the module, the wrong text, what verify must say)
+# unf-chain's pre has a product (* r (+ s 1)). z3 4.15.4 refutes a wrong
+# stride or hand-off; CI's z3 4.8.12 finds no counterexample, so the body
+# falls back and unf-chain is "assumed, not proved". Either way verify does
+# not prove the wrong wiring, which is what E4 checks.
+UNF_CHAIN_NOT_PROVED = ("REFUTED (liquid-fixpoint): unf-chain", "assumed, not proved: unf-chain")
+
+# (id, module, the text in the module, the wrong text, what verify must say: one of these)
 WIRING = [
-    ("unf-chain-stride", "pngunf", "row (+ r 1) (+ fo (+ s 1))", "row (+ r 1) (+ fo s)",
-     "REFUTED (liquid-fixpoint): unf-chain"),
-    ("unf-chain-hand-off", "pngunf", "c row (+ r 1)", "c prev (+ r 1)", "REFUTED (liquid-fixpoint): unf-chain"),
-    ("unf-chain-start", "pngunf", "(bytes-make s 0) 0 1)", "(bytes-make s 0) 0 2)", "assumed, not proved: unfilter"),
-    ("frames-tree-mid", "y4m", "(+ lo (* k fs))", "(- (+ lo (* k fs)) 1)", "REFUTED (liquid-fixpoint): frames-tree"),
+    ("unf-chain-stride", "pngunf", "row (+ r 1) (+ fo (+ s 1))", "row (+ r 1) (+ fo s)", UNF_CHAIN_NOT_PROVED),
+    ("unf-chain-hand-off", "pngunf", "c row (+ r 1)", "c prev (+ r 1)", UNF_CHAIN_NOT_PROVED),
+    ("unf-chain-start", "pngunf", "(bytes-make s 0) 0 1)", "(bytes-make s 0) 0 2)",
+     ("assumed, not proved: unfilter",)),
+    ("frames-tree-mid", "y4m", "(+ lo (* k fs))", "(- (+ lo (* k fs)) 1)",
+     ("REFUTED (liquid-fixpoint): frames-tree",)),
     ("frames-tree-right", "y4m", "frames-tree buf fs m mid hi", "frames-tree buf fs m lo hi",
-     "REFUTED (liquid-fixpoint): frames-tree"),
+     ("REFUTED (liquid-fixpoint): frames-tree",)),
 ]
 
 
@@ -123,4 +130,4 @@ def test_e4_verify_rejects_wrong_wiring(tmp_path, mod, old, new, says):
     (tmp_path / f"{mod}.llmll").write_text(text.replace(old, new))
     p = subprocess.run([*holes.llmll_cmd(), "verify", "--trust-report", f"{mod}.llmll"], cwd=tmp_path,
                        capture_output=True, text=True, timeout=600)
-    assert says in p.stdout + p.stderr, (p.returncode, (p.stdout + p.stderr)[-1500:])
+    assert any(s in p.stdout + p.stderr for s in says), (p.returncode, (p.stdout + p.stderr)[-1500:])
